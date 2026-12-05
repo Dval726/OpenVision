@@ -1,0 +1,52 @@
+name: Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-ipa.yml'
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+jobs:
+  ipa:
+    name: Build unsigned IPA
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Provide the gitignored config files
+        run: |
+          cp Config.xcconfig.example Config.xcconfig
+          cp OpenVision/Config/Config.swift.example OpenVision/Config/Config.swift
+      - name: Cache Swift packages
+        uses: actions/cache@v6
+        with:
+          path: .spm
+          key: spm-${{ runner.os }}-${{ hashFiles('OpenVision.xcodeproj/project.pbxproj', 'project.yml') }}
+          restore-keys: spm-${{ runner.os }}-
+      - name: Build app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build -project OpenVision.xcodeproj -scheme OpenVision -configuration Release -destination 'generic/platform=iOS' -clonedSourcePackagesDirPath .spm -derivedDataPath DerivedData -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= DEVELOPMENT_TEAM= | xcbeautify --renderer github-actions
+      - name: Package IPA
+        run: |
+          APP_PATH=$(find DerivedData/Build/Products -name 'OpenVision.app' -maxdepth 2 | head -1)
+          echo "Packaging $APP_PATH"
+          rm -rf Payload OpenVision.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry OpenVision.ipa Payload
+          ls -lh OpenVision.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenVision-ipa
+          path: OpenVision.ipa
+          if-no-files-found: error
