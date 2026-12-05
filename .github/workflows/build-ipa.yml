@@ -23,11 +23,18 @@ jobs:
       - uses: actions/checkout@v7
       - name: Provide the gitignored config files
         run: |
-          cp Config.xcconfig.example Config.xcconfig
+          cat > Config.xcconfig << 'XCEOF'
+          DEVELOPMENT_TEAM = LAPU47DU62
+          PRODUCT_BUNDLE_IDENTIFIER = com.davianvalencia.openvision
+          META_APP_ID = 0
+          CLIENT_TOKEN =
+          APP_LINK_URL_SCHEME = openvision
+          XCEOF
           cp OpenVision/Config/Config.swift.example OpenVision/Config/Config.swift
       - name: Cache Swift packages
         uses: actions/cache@v6
         with:
+        
           path: .spm
           key: spm-${{ runner.os }}-${{ hashFiles('OpenVision.xcodeproj/project.pbxproj', 'project.yml') }}
           restore-keys: spm-${{ runner.os }}-
