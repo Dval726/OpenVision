@@ -882,6 +882,7 @@ final class VoiceAgentViewModel: ObservableObject {
         // Gemini Live callbacks (for Gemini Live mode, not hybrid)
         GeminiLiveService.shared.onOutputTranscription = { [weak self] (text: String) in
             self?.aiTranscript = text
+            self?.checkLiveOutput(text)
         }
 
         // Gemini Live backend mode: the model replies in AUDIO (responseModalities
@@ -907,10 +908,16 @@ final class VoiceAgentViewModel: ObservableObject {
             if !self.geminiReplyAudioPlayed {
                 let reply = self.aiTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !reply.isEmpty {
-                    self.ttsService.speak(reply)
+                    self.ttsService.speak(self.liveOutputBlocked ? SightFilter.canned : reply)
                 }
             }
             self.geminiReplyAudioPlayed = false
+            // sightfix4: a blocked live turn is recorded as the canned line,
+            // never as the discarded claim.
+            if self.liveOutputBlocked {
+                self.aiTranscript = SightFilter.canned
+                self.liveOutputBlocked = false
+            }
 
             self.recordLiveTurn()
         }
@@ -1717,6 +1724,7 @@ final class VoiceAgentViewModel: ObservableObject {
         service.onOutputTranscription = { [weak self] text in
             Task { @MainActor in
                 self?.aiTranscript = text
+                self?.checkLiveOutput(text)
             }
         }
 
@@ -1729,6 +1737,10 @@ final class VoiceAgentViewModel: ObservableObject {
                 // number here would be fabricated. The count keeps live usage visible.
                 MetricsCollector.shared.count(liveTurnEvent)
                 // History: persist this live-video exchange (transcript only, no frames).
+                if self?.liveOutputBlocked == true {
+                    self?.aiTranscript = SightFilter.canned
+                    self?.liveOutputBlocked = false
+                }
                 self?.recordLiveTurn()
             }
         }
@@ -1793,8 +1805,22 @@ final class VoiceAgentViewModel: ObservableObject {
             "whats in my hand", "what's in my hand"
         ]
         if phrases.contains(where: { lowerCommand.contains($0) }) { return true }
-        // Counting what he's holding is a sight question whatever the exact words.
-        return lowerCommand.contains("how many") && lowerCommand.contains("holding")
+        // sightfix4: broader sight triggers - counting, in-hand, condition and
+        // identification questions, and every worth/price question get a gated
+        // look, never a bare-text turn the model could answer from imagination.
+        let keywords = [
+            "how many", "holding", "wearing", "color", "colour", "brand", "size",
+            "flaws", "stains", "holes", "tears", "condition", "vintage", "authentic",
+            "real or fake", "what year", "made in",
+            "worth", "pick it up", "pick this up", "resell", "sell for", "flip", "how much"
+        ]
+        return keywords.contains { lowerCommand.contains($0) }
+    }
+
+    /// sightfix4: worth/price questions run the comps flow after a verified look.
+    private static func isPriceCommand(_ lowerCommand: String) -> Bool {
+        ["worth", "pick it up", "pick this up", "resell", "sell for", "flip", "how much"]
+            .contains { lowerCommand.contains($0) }
     }
 
     /// Turn a spoken photo command into a clean vision question for a model that already has
@@ -2201,17 +2227,44 @@ final class VoiceAgentViewModel: ObservableObject {
         // question or a still frame, so it cannot answer sight from stale context
         // or attach a late reply to a later turn.
         await GeminiLiveService.shared.interrupt()
-        guard let rec = await SightGate.shared.answer(question: visionPromptFromCommand(prompt), source: "voice-command", rawCommand: prompt) else {
-            // Gate dropped a doubled/busy sight turn: stay silent, never double-answer.
+        // sightfix4: a price question is identified, never priced, by the vision
+        // model - the spoken price comes only from get_sold_comps run on the
+        // verified identification, at the tail of this function.
+        let isPrice = Self.isPriceCommand(prompt.lowercased())
+        let question = isPrice
+            ? "Identify the item in this image precisely for a sold-listings search: brand, model or line, item type, size, era, and any readable text. Do not estimate a price."
+            : visionPromptFromCommand(prompt)
+        guard let rec = await SightGate.shared.answer(question: question, source: "voice-command", rawCommand: prompt) else {
+            // Gate dropped a doubled/busy sight turn (sightfix4): say so instead
+            // of going silent - but never start a second capture.
             NSLog("[OV] captureAndSendPhoto: sight gate busy - dropping this sight turn")
+            speakResponse("One moment, still looking.")
             return
         }
-        if rec.verdict == .noFrame || rec.verdict == .requestFailed {
-            var banner = "Couldn't capture a photo (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
+        // sightfix4: verdict-specific banners - a missing picture and a failed
+        // answer request are different failures and now say so.
+        if rec.verdict == .noFrame {
+            var banner = "The glasses camera gave no picture (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
             if let detail = glassesManager.errorMessage { banner += " \(detail)" }
             errorMessage = banner
+        } else if rec.verdict == .requestFailed {
+            var banner = "The look was taken, but the answer request failed."
+            if let detail = rec.error { banner += " \(detail)" }
+            errorMessage = banner
         }
-        speakResponse(rec.answer)
+        // sightfix4 price flow: the vision model identified the item from the
+        // verified frame; the price comes only from sold comps searched with
+        // that verified identification, in this same turn.
+        var finalText = rec.answer
+        if isPrice, rec.verdict == .answered {
+            let comps = (try? await SoldCompsTool().execute(args: ["query": rec.answer])) ?? ""
+            if comps.contains("median") {
+                finalText = "\(rec.answer) \(comps)"
+            } else {
+                finalText = "\(rec.answer) I don't have sold comps for it, so I won't guess a price."
+            }
+        }
+        speakResponse(finalText, verifiedSight: true)
     }
 
     /// Capture photo from glasses and return the data
@@ -2416,8 +2469,16 @@ final class VoiceAgentViewModel: ObservableObject {
     }
 
     /// Speak AI response via TTS
-    private func speakResponse(_ text: String) {
+    private func speakResponse(_ text: String, verifiedSight: Bool = false) {
         guard !text.isEmpty else { return }
+        // sightfix4: output-side sight filter - a non-gate model reply that
+        // contains a sight claim is discarded and replaced with the canned
+        // line; the discarded text is logged as a blocked Sight entry.
+        var text = text
+        if !verifiedSight, SightFilter.blockedClaim(in: text) {
+            SightFilter.logBlocked(text: text, source: "spoken-reply")
+            text = SightFilter.canned
+        }
         recordAssistantReply(text)
         // Perceived latency ends here: the gap between this and speechEnd is the wearer's wait.
         // (An approximation — synthesis still has to start — but it is the moment we hand off,
@@ -2490,6 +2551,21 @@ final class VoiceAgentViewModel: ObservableObject {
     /// History (live video / realtime modes): commands don't pass through onCommandCaptured there,
     /// so record the user+assistant pair at each turn boundary. Transcript only — video frames are
     /// never stored (same policy as Meta's live AI history).
+    /// sightfix4: streamed (Live) replies are server audio and cannot be
+    /// pre-screened, so a sight claim detected in the output transcription
+    /// cuts playback and interrupts the model; the turn is then recorded as
+    /// the canned line, and the discarded text lands in the Sight log.
+    private var liveOutputBlocked = false
+
+    private func checkLiveOutput(_ text: String) {
+        guard !liveOutputBlocked, !SightFilter.relayActive,
+              SightFilter.blockedClaim(in: text) else { return }
+        liveOutputBlocked = true
+        SightFilter.logBlocked(text: text, source: "live-output")
+        audioPlayback.stop()
+        Task { await GeminiLiveService.shared.interrupt() }
+    }
+
     private func recordLiveTurn() {
         let user = userTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         let reply = aiTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
