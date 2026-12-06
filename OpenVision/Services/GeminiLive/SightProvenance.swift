@@ -33,6 +33,8 @@ struct SightRecord: Identifiable, Codable {
     var answer: String              // exactly what the user was told
     var evidence: String?           // what the model said it saw that supports the answer
     var modelRaw: String?
+    var error: String? = nil        // sightfix2: why the gated request failed, when it did
+    var rawCommand: String? = nil   // sightfix2: the user's raw spoken words, before prompt wrapping
 }
 
 @MainActor
