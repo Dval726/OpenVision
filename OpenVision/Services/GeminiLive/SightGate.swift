@@ -24,7 +24,7 @@ enum GatedVision {
         let raw: String
     }
 
-    enum GateError: Error { case noKey, http(Int), empty, malformed }
+    enum GateError: Error { case noKey, http(Int), httpBody(Int, String), empty, malformed }
 
     private static let systemPrompt = """
     You receive ONE photo captured moments ago from smart glasses, plus a question about it.
@@ -73,7 +73,10 @@ enum GatedVision {
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw GateError.http(http.statusCode)
+            // sightfix2: carry Google's own error text back (status + first 300 chars
+            // of the body - the body never contains the API key) so a failure is
+            // diagnosable on screen instead of a bare refusal.
+            throw GateError.httpBody(http.statusCode, String(String(decoding: data, as: UTF8.self).prefix(300)))
         }
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let cands = root["candidates"] as? [[String: Any]],
@@ -115,24 +118,25 @@ final class SightGate {
     /// The returned record's `answer` is exactly what should be spoken.
     /// Returns nil when another sight answer is in flight or one finished <2.5 s ago
     /// (a doubled command) — the caller then stays silent instead of double-answering.
-    func answer(question: String, source: String) async -> SightRecord? {
+    func answer(question: String, source: String, rawCommand: String? = nil) async -> SightRecord? {
         if inFlight || Date().timeIntervalSince(lastDoneAt) < 2.5 {
             NSLog("[OV][sight] dropped (busy/recent): source=%@ q=\"%@\"", source, question)
             return nil
         }
         inFlight = true
-        let rec = await answerInner(question: question, source: source)
+        let rec = await answerInner(question: question, source: source, rawCommand: rawCommand)
         inFlight = false
         lastDoneAt = Date()
         return rec
     }
 
-    private func answerInner(question: String, source: String) async -> SightRecord {
+    private func answerInner(question: String, source: String, rawCommand: String?) async -> SightRecord {
         let askedAt = Date()
         var rec = SightRecord(id: UUID(), source: source, question: question, askedAt: askedAt,
                               frameReceivedAt: nil, sentAt: nil, frameSHA256: nil, jpegFile: nil,
                               jpegBytes: 0, luminanceMean: nil, luminanceStdDev: nil,
                               verdict: .noFrame, answer: Self.refusalNoFrame, evidence: nil, modelRaw: nil)
+        rec.rawCommand = rawCommand
 
         // 1. A frame that did not exist when the question was asked is never usable.
         guard let grab = await Self.captureFreshFrame(askedAt: askedAt) else {
@@ -164,6 +168,7 @@ final class SightGate {
 
         // 4. ONE request carrying the question and this exact JPEG.
         rec.sentAt = Date()
+        NSLog("[OV][sight] gated request: key length %d", GatedVision.apiKeyProvider().count)
         do {
             let reply = try await GatedVision.ask(question: question, jpeg: grab.jpeg)
             rec.modelRaw = reply.raw
@@ -181,6 +186,11 @@ final class SightGate {
             }
         } catch {
             NSLog("[OV][sight] request failed: \(error)")
+            if case GatedVision.GateError.noKey = error {
+                rec.error = "no key"
+            } else {
+                rec.error = String(describing: error)
+            }
             rec.verdict = .requestFailed
             rec.answer = Self.refusalFailed
         }
