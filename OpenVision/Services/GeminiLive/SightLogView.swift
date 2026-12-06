@@ -29,7 +29,7 @@ struct SightLogView: View {
                                 .overlay(Text("no frame").font(.caption2).foregroundColor(.secondary))
                         }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(rec.question).font(.subheadline).lineLimit(2)
+                            Text(rec.rawCommand ?? rec.question).font(.subheadline).lineLimit(2)
                             Text(rec.answer).font(.footnote).foregroundColor(.secondary).lineLimit(2)
                             Text("\(rec.verdict.rawValue) · \(Self.fmt.string(from: rec.askedAt))")
                                 .font(.caption2).foregroundColor(rec.verdict == .answered ? .green : .orange)
@@ -66,6 +66,9 @@ struct SightRecordDetail: View {
                 Group {
                     Text("Question: \(record.question)")
                     Text("Spoken answer: \(record.answer)")
+                    if let err = record.error {
+                        Text("Error: \(err)")
+                    }
                     Text("Evidence (model): \(record.evidence ?? "-")")
                     Text("Verdict: \(record.verdict.rawValue)   Source: \(record.source)")
                     Text("Asked: \(t(record.askedAt))")
