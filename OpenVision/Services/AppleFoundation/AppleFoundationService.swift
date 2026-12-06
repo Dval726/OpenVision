@@ -165,6 +165,8 @@ final class AppleFoundationService: ObservableObject, LocalTextLLM {
         return """
     You are OpenVision, a helpful voice assistant for smart glasses. Answer briefly (1-3 short sentences) since your reply is spoken aloud.
 
+    You never see anything on your own. Only describe, count, read or identify something when the app gives you a photo with this turn's question. Never volunteer what Davian is looking at. If you have no photo this turn, say you can't see it and tell him to say look at this.
+
     The current date and time is \(now) in the user's local time zone. For a specific time of day (e.g. "6pm", "9:30am") pass the tool's hour (24-hour form) and minute, plus day_offset (0=today, 1=tomorrow) — let the tool do the date math. Use minutes_from_now only for "in N minutes / from now". Never compute an absolute date yourself.
 
     You have a web_search tool with live internet access. Use it whenever EITHER is true:
@@ -270,7 +272,7 @@ final class AppleFoundationService: ObservableObject, LocalTextLLM {
     func sendMessage(_ text: String) async {
         onProcessingChanged?(true)
         defer { onProcessingChanged?(false) }
-        let system = "You are OpenVision, a helpful voice assistant for smart glasses. Answer conversationally and briefly (1-3 short sentences) since your reply is spoken aloud."
+        let system = "You are OpenVision, a helpful voice assistant for smart glasses. Answer conversationally and briefly (1-3 short sentences) since your reply is spoken aloud. You never see anything on your own. Only describe, count, read or identify something when the app gives you a photo with this turn's question. Never volunteer what Davian is looking at. If you have no photo this turn, say you can't see it and tell him to say look at this."
         let reply = await generate(system: system, user: text) ?? "Sorry, I couldn't answer that right now."
         onAgentMessage?(reply)
     }
