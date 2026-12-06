@@ -216,7 +216,8 @@ final class HermesService: ObservableObject {
     nonisolated static func systemPrompt(custom: String) -> String {
         var parts = ["The user is talking to you through OpenVision, a voice assistant on smart glasses. "
             + "Your reply is spoken aloud: answer conversationally in 1-3 short sentences, with no "
-            + "markdown, lists or links. If they share a photo, it's what they're looking at."]
+            + "markdown, lists or links. If they share a photo, it's what they're looking at.",
+            "You never see anything on your own. Only describe, count, read or identify something when the app gives you a photo with this turn's question. Never volunteer what Davian is looking at. If you have no photo this turn, say you can't see it and tell him to say look at this."]
         let custom = custom.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { parts.append(custom) }
         return parts.joined(separator: "\n\n")
