@@ -65,7 +65,8 @@ enum GatedVision {
                         "answer": ["type": "STRING"],
                         "evidence": ["type": "STRING"]
                     ],
-                    "required": ["visible", "answer", "evidence"]
+                    "required": ["visible", "answer", "evidence"],
+                    "propertyOrdering": ["visible", "evidence", "answer"]
                 ]
             ]
         ]
@@ -178,6 +179,7 @@ final class SightGate {
             if reply.visible && evidenceOK && !answerText.isEmpty {
                 rec.verdict = .answered
                 rec.answer = answerText
+                SightFilter.allowVerifiedRelay()
             } else {
                 rec.verdict = .cannotSee
                 rec.answer = answerText.lowercased().hasPrefix("i can't tell") && !answerText.isEmpty
