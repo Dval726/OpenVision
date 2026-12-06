@@ -12,6 +12,7 @@ struct GeminiSettingsView: View {
     // MARK: - State
 
     @State private var apiKey: String = ""
+    @State private var compSniperKey: String = ""
     @State private var videoFPS: Int = 1
 
     // MARK: - Body
@@ -48,6 +49,23 @@ struct GeminiSettingsView: View {
                     }
                     .font(.caption)
                 }
+            }
+
+            // Sold Comps (CompSniper)
+            Section {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("CompSniper API Key")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    SecureField("Your CompSniper API key", text: $compSniperKey)
+                        .autocapitalization(.none)
+                        .autocorrectionDisabled()
+                }
+            } header: {
+                Text("Sold Comps")
+            } footer: {
+                Text("Powers the get_sold_comps tool: real eBay sold prices when you ask what a find is worth. Free key from compsniper.com (Dashboard, API keys).")
+                    .font(.caption)
             }
 
             // Video Settings
@@ -116,6 +134,7 @@ struct GeminiSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             apiKey = settingsManager.settings.geminiAPIKey
+            compSniperKey = settingsManager.settings.compSniperAPIKey
             videoFPS = settingsManager.settings.geminiVideoFPS
         }
         .onDisappear {
@@ -135,6 +154,7 @@ struct GeminiSettingsView: View {
 
     private func saveSettings() {
         settingsManager.settings.geminiAPIKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        settingsManager.settings.compSniperAPIKey = compSniperKey.trimmingCharacters(in: .whitespacesAndNewlines)
         settingsManager.settings.geminiVideoFPS = videoFPS
         settingsManager.saveNow()
     }
