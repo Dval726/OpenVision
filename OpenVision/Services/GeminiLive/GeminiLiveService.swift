@@ -286,6 +286,12 @@ final class GeminiLiveService: ObservableObject {
         [["functionDeclarations": NativeToolRegistry.shared.geminiDeclarations]]
     }
 
+    /// Sight fix (v3.5): the Live model may only be HEARD after the app itself sent
+    /// a text turn (or a tool response) in this session. Model output arriving at
+    /// any other time — e.g. a late reply to an earlier turn — is discarded in
+    /// handleServerContent instead of being played/transcribed against a new turn.
+    private var awaitingModelReply = false
+
     // MARK: - Send Audio
 
     /// Send audio data to Gemini
@@ -301,6 +307,7 @@ final class GeminiLiveService: ObservableObject {
             ]
         ]
 
+        NSLog("[DEBUG-sight] audio sent to Live")
         Task {
             try? await sendJSON(message)
         }
@@ -318,6 +325,7 @@ final class GeminiLiveService: ObservableObject {
         }
         // Record the utterance for the tool registry's relative-time guard.
         NativeToolContext.shared.set(text)
+        awaitingModelReply = true
 
         let message: [String: Any] = [
             "clientContent": [
@@ -336,6 +344,7 @@ final class GeminiLiveService: ObservableObject {
 
     /// Interrupt the AI (barge-in support)
     func interrupt() async {
+        awaitingModelReply = false
         // Send interrupt signal if model is speaking
         guard isModelSpeaking else { return }
 
@@ -370,18 +379,14 @@ final class GeminiLiveService: ObservableObject {
 
     /// Send a single frame immediately, bypassing the frame-rate throttle. Used by the
     /// look_closely tool so the model studies a fresh frame right before it answers.
+    ///
+    /// Sight fix (v3.5): BLOCKED. The Live session must never hold an image — a still
+    /// injected here lets the model answer sight questions from session context,
+    /// untied to any verified capture, and its answer can land on a later turn.
+    /// Sight answers now come only from SightGate's gated request path.
     func sendStillFrame(_ imageData: Data) async {
-        NSLog("[DEBUG-sight] sendStillFrame bytes=\(imageData.count) at=\(Date())")
-        guard connectionState.isUsable else { return }
-        let message: [String: Any] = [
-            "realtimeInput": [
-                "video": [
-                    "mimeType": "image/jpeg",
-                    "data": imageData.base64EncodedString()
-                ]
-            ]
-        ]
-        try? await sendJSON(message)
+        NSLog("[OV][sight] BLOCKED sendStillFrame (%d bytes) - Live session never receives images", imageData.count)
+        return
     }
 
     // MARK: - Send JSON
@@ -501,8 +506,17 @@ final class GeminiLiveService: ObservableObject {
         // away. (Docs say turnComplete normally arrives as its own message —
         // this ordering makes the client correct either way.)
 
+        // Sight fix (v3.5): discard model content that arrives outside a reply the
+        // app is actually awaiting (see awaitingModelReply) — a late or unprompted
+        // model turn must never be heard against the user's next question. The
+        // lifecycle flags below are still honored so session state stays consistent.
+        let discardModelContent = !awaitingModelReply
+        if discardModelContent, (content["modelTurn"] != nil || content["outputTranscription"] != nil) {
+            NSLog("[OV][sight] discarded unawaited model content (late/free reply)")
+        }
+
         // Model turn
-        if let modelTurn = content["modelTurn"] as? [String: Any],
+        if !discardModelContent, let modelTurn = content["modelTurn"] as? [String: Any],
            let parts = modelTurn["parts"] as? [[String: Any]] {
 
             for part in parts {
@@ -539,13 +553,14 @@ final class GeminiLiveService: ObservableObject {
         // Output transcription (the model's words as text) - nested inside
         // serverContent by the Live API; v3.1 adds this so an answer is at
         // least visible on screen even if audio playback fails
-        if let outputTranscription = content["outputTranscription"] as? [String: Any],
+        if !discardModelContent, let outputTranscription = content["outputTranscription"] as? [String: Any],
            let text = outputTranscription["text"] as? String, !text.isEmpty {
             emitOutputTranscription(text)
         }
 
         // Turn lifecycle flags — handled AFTER the content above (v3.2).
         if content["turnComplete"] as? Bool == true {
+            awaitingModelReply = false
             isModelSpeaking = false
             isProcessing = false
             // Consumers commit the accumulated text (already emitted in full)
@@ -557,6 +572,7 @@ final class GeminiLiveService: ObservableObject {
         }
 
         if content["interrupted"] as? Bool == true {
+            awaitingModelReply = false
             isModelSpeaking = false
             isProcessing = false
             resetTranscriptionBuffers()
@@ -585,6 +601,7 @@ final class GeminiLiveService: ObservableObject {
         guard !responses.isEmpty else { return }
         do {
             try await sendJSON(["toolResponse": ["functionResponses": responses]])
+            awaitingModelReply = true
         } catch {
             print("[GeminiLive] Failed to send toolResponse: \(error)")
         }
