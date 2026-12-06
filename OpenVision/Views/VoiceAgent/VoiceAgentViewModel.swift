@@ -1046,6 +1046,7 @@ final class VoiceAgentViewModel: ObservableObject {
         // three confident "can't see clearly" replies about an image it never received).
         // Any sight question must route to the gated capture below, whatever its phrasing.
         let isPhotoCommand = Self.isVisionCommand(lowerCommand)
+        NSLog("[DEBUG-sight] cmd=\"\(command)\" isVision=\(isPhotoCommand) backendImage=\(AIBackendRegistry.backend(for: settingsManager.settings.aiBackend).supportsImageInput)")
 
         // Drive whichever backend is selected through the AIBackend protocol — capabilities
         // (localLLM, supportsImageInput) decide the path, not concrete service types.
@@ -2194,6 +2195,7 @@ final class VoiceAgentViewModel: ObservableObject {
         }
 
         // Send with or without image
+        NSLog("[DEBUG-sight] capture imageBytes=\(imageData?.count ?? 0) askedAt=\(askedAt)")
         do {
             if let imageData = imageData {
                 // The image is attached, so strip the "take a picture" wording — otherwise the
