@@ -260,6 +260,8 @@ final class GeminiLiveService: ObservableObject {
         - You may state a price, a value, or a price-based buy/pass verdict ONLY when get_sold_comps returned sold data in this same turn, and only the numbers it returned. No tool result, no number: if you did not call get_sold_comps, or it returned no sales, say you have no verified sold data for the item. Never quote a price from memory, from asking prices, or from what similar items "usually" sell for.
 
         If the user asks you to do something beyond your capabilities, explain what you can help with instead.
+
+        You never see anything on your own. Only describe, count, read or identify something when the app gives you a photo with this turn's question. Never volunteer what Davian is looking at. If you have no photo this turn, say you can't see it and tell him to say look at this.
         """
 
         // Add user's custom instructions
@@ -609,6 +611,8 @@ final class GeminiLiveService: ObservableObject {
 
     /// Handle disconnect
     private func handleDisconnect() async {
+        // sightfix4: a dropped socket must not leave the discard gate trusting.
+        awaitingModelReply = false
         connectionState = .disconnected
         onConnectionStateChanged?(connectionState)
         closeWebSocket()
