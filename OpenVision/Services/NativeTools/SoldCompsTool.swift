@@ -20,7 +20,8 @@ struct SoldCompsTool: NativeTool {
         "type": "object",
         "properties": [
             "query": ["type": "string", "description": "Specific search, e.g. 'Nike Dwyane Wade Miami Heat Vice Swingman jersey size L'"],
-            "condition": ["type": "string", "description": "Optional condition hint, e.g. 'used' or 'new with tags'"]
+            "condition": ["type": "string", "description": "Optional condition hint, e.g. 'used' or 'new with tags'"],
+            "store_price": ["type": "number", "description": "Optional: what the store is charging for it, in dollars. Pass it when the user names the price tag so the tool can work out the rough margin."]
         ],
         "required": ["query"]
     ]
@@ -40,7 +41,7 @@ struct SoldCompsTool: NativeTool {
         var components = URLComponents(string: "https://api.compsniper.com/v1/scrape")!
         components.queryItems = [
             URLQueryItem(name: "keyword", value: fullQuery),
-            URLQueryItem(name: "count", value: "60"),
+            URLQueryItem(name: "count", value: "240"),
             URLQueryItem(name: "bestOfferPrice", value: "true")
         ]
         guard let url = components.url else { return "I couldn't build that search." }
@@ -81,6 +82,37 @@ struct SoldCompsTool: NativeTool {
         }
         if count < 5 {
             out += " That's thin data, only \(count) sales, so treat the number as a rough guide."
+        }
+        // Sales velocity: how OFTEN it sells matters as much as the price. Use the
+        // dated sales in the sample to derive a sell rate over the window they span.
+        if let items = json["items"] as? [[String: Any]], items.count >= 2 {
+            let fmt = DateFormatter()
+            fmt.dateFormat = "yyyy-MM-dd"
+            fmt.locale = Locale(identifier: "en_US_POSIX")
+            let dates = items.compactMap { ($0["endedAt"] as? String).flatMap { fmt.date(from: $0) } }.sorted()
+            if let oldest = dates.first, let newest = dates.last {
+                let spanDays = max(Calendar.current.dateComponents([.day], from: oldest, to: newest).day ?? 0, 1)
+                let perWeek = Double(count) / (Double(spanDays) / 7.0)
+                if perWeek >= 7 {
+                    out += String(format: " It moves fast: about %.0f sales a week (%d sales in the last %d days).", perWeek, count, spanDays)
+                } else if perWeek >= 1 {
+                    out += String(format: " It sells steady: about %.1f sales a week (%d sales in the last %d days).", perWeek, count, spanDays)
+                } else {
+                    let weeksPerSale = 1.0 / max(perWeek, 0.01)
+                    out += String(format: " It sells SLOW: roughly one sale every %.0f weeks (%d sales in %d days). A high price on a slow item means money sitting on a rack.", weeksPerSale, count, spanDays)
+                }
+            }
+        }
+        // Rough margin when the store's price is known: median minus eBay's ~13%
+        // final value fee, minus the store price. Shipping varies, so say "before shipping".
+        if let storePrice = (args["store_price"] as? NSNumber)?.doubleValue, storePrice > 0 {
+            let afterFees = median * 0.87
+            let margin = afterFees - storePrice
+            if margin > 0 {
+                out += String(format: " At the store's $%.0f, after eBay's roughly 13 percent fees you'd gross about $%.0f on the median sale, before shipping.", storePrice, margin)
+            } else {
+                out += String(format: " At the store's $%.0f, the median sale doesn't clear it after eBay's roughly 13 percent fees. That's a pass unless it sells at the top of the range.", storePrice)
+            }
         }
         if let items = json["items"] as? [[String: Any]], !items.isEmpty {
             let recent = items.prefix(3).compactMap { item -> String? in
