@@ -159,9 +159,9 @@ enum SightFilter {
     @MainActor static func logBlocked(text: String, source: String) {
         let rec = SightRecord(id: UUID(), source: source, question: "",
                               askedAt: Date(), frameReceivedAt: nil, sentAt: nil,
+                              frameSHA256: nil, jpegFile: nil,
                               jpegBytes: 0, luminanceMean: nil, luminanceStdDev: nil,
-                              frameSHA256: nil, model: "output-filter", verdict: .blocked,
-                              answer: canned, evidence: nil, modelRaw: text)
+                              verdict: .blocked, answer: canned, evidence: nil, modelRaw: text)
         SightLedger.shared.append(rec, jpeg: nil)
     }
 }
