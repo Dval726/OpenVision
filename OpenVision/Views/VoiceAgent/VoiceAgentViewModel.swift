@@ -69,6 +69,10 @@ final class VoiceAgentViewModel: ObservableObject {
 
     /// History: true after a user command was recorded, until its reply is recorded. Keeps
     /// system utterances ("Live video mode active", error prompts) out of the History tab.
+    // Step 0 (sight fix): duplicate-command suppression state.
+    private var lastNormCmd = ""
+    private var lastNormCmdAt = Date.distantPast
+
     private var historyAwaitingReply = false
     /// A question put to the user mid-turn (a Hermes approval or clarifying question). The next
     /// captured utterance answers it instead of starting a new command.
@@ -627,6 +631,10 @@ final class VoiceAgentViewModel: ObservableObject {
             await self?.askUser(prompt)
         }
 
+        // Sight gate (v3.5): the gated vision path reads the same Gemini key as the
+        // Live service — wired once here, never hardcoded.
+        GatedVision.apiKeyProvider = { SettingsManager.shared.settings.geminiAPIKey }
+
         // Command captured
         voiceCommandService.onCommandCaptured = { [weak self] (command: String) in
             guard let self else { return }
@@ -638,6 +646,19 @@ final class VoiceAgentViewModel: ObservableObject {
                 print("[VoiceAgent] Ignoring command - session not active")
                 return
             }
+
+            // Step 0 (sight fix): dedupe doubled commands. The STT layer can deliver
+            // the same utterance twice (and repeat words inside it: "how many how
+            // many fingers"), which fired two sight captures that raced the camera
+            // stream. Normalize (lowercase, letters+spaces, collapse consecutive
+            // repeated words) and drop an identical command arriving within 6 s.
+            let normCmd = Self.normalizedCommand(command)
+            if normCmd == self.lastNormCmd, Date().timeIntervalSince(self.lastNormCmdAt) < 6 {
+                NSLog("[DEBUG-dup] dropped duplicate command: \"%@\"", command)
+                return
+            }
+            self.lastNormCmd = normCmd
+            self.lastNormCmdAt = Date()
 
             // An answer to a question the agent asked mid-turn, not a new command.
             if self.pendingAnswer != nil, self.settingsManager.settings.aiBackend != .hermes {
@@ -676,6 +697,7 @@ final class VoiceAgentViewModel: ObservableObject {
 
             // History: every captured command is a user message (Meta AI records all glasses
             // prompts to its History tab; same idea, on-device).
+            NSLog("[DEBUG-dup] history user record via onCommandCaptured: \"%@\"", command)
             ConversationManager.shared.addUserMessage(command)
             self.historyAwaitingReply = true
 
@@ -1046,7 +1068,6 @@ final class VoiceAgentViewModel: ObservableObject {
         // three confident "can't see clearly" replies about an image it never received).
         // Any sight question must route to the gated capture below, whatever its phrasing.
         let isPhotoCommand = Self.isVisionCommand(lowerCommand)
-        NSLog("[DEBUG-sight] cmd=\"\(command)\" isVision=\(isPhotoCommand) backendImage=\(AIBackendRegistry.backend(for: settingsManager.settings.aiBackend).supportsImageInput)")
 
         // Drive whichever backend is selected through the AIBackend protocol — capabilities
         // (localLLM, supportsImageInput) decide the path, not concrete service types.
@@ -1087,6 +1108,14 @@ final class VoiceAgentViewModel: ObservableObject {
 
         guard glassesManager.isRegistered else {
             ttsService.speak("Please connect your glasses first")
+            return
+        }
+
+        // Sight fix (v3.5): Live Video streams frames with no per-question gate, so
+        // nothing said there can be tied to a verified frame. It stays OFF until it
+        // is rebuilt on SightGate — see SightGate.liveVideoEnabled.
+        guard SightGate.liveVideoEnabled else {
+            speakResponse(SightGate.refusalLiveVideo)
             return
         }
 
@@ -1724,6 +1753,17 @@ final class VoiceAgentViewModel: ObservableObject {
     /// and identification questions are sight questions too. It cannot catch every
     /// conceivable phrasing; the backstops are the model's no-guess system instruction
     /// and the gated capture itself (see PATCH-NOTES v3.4).
+    /// Step 0 (sight fix): normalize a captured command for duplicate detection —
+    /// lowercase, letters and spaces only, consecutive repeated words collapsed
+    /// ("how many how many fingers" -> "how many fingers").
+    private static func normalizedCommand(_ raw: String) -> String {
+        let letters = raw.lowercased().map { $0.isLetter || $0 == " " ? $0 : " " }
+        let words = String(letters).split(separator: " ").map(String.init)
+        var out: [String] = []
+        for w in words where out.last != w { out.append(w) }
+        return out.joined(separator: " ")
+    }
+
     private static func isVisionCommand(_ lowerCommand: String) -> Bool {
         let phrases = [
             // Photo triggers (the original list).
@@ -1748,9 +1788,13 @@ final class VoiceAgentViewModel: ObservableObject {
             "read the label", "read the tag", "what's on the label", "what's on the tag",
             // Appearance / color.
             "what color", "what colour", "what does it look like",
-            "what does this look like", "how does it look"
+            "what does this look like", "how does it look",
+            // In-hand questions (sight fix, Step 4).
+            "whats in my hand", "what's in my hand"
         ]
-        return phrases.contains { lowerCommand.contains($0) }
+        if phrases.contains(where: { lowerCommand.contains($0) }) { return true }
+        // Counting what he's holding is a sight question whatever the exact words.
+        return lowerCommand.contains("how many") && lowerCommand.contains("holding")
     }
 
     /// Turn a spoken photo command into a clean vision question for a model that already has
@@ -2149,82 +2193,25 @@ final class VoiceAgentViewModel: ObservableObject {
     }
 
     private func captureAndSendPhoto(withPrompt prompt: String) async {
-        // v3.4 HARD GATE: the question may reach the model ONLY together with a frame
-        // that was received at or after the moment it was asked (askedAt, below) and is
-        // still ≤3s old when sent. If no frame qualifies, the app answers itself and the
-        // question is never forwarded — a vision question with no verified image is how
-        // the model ends up inventing what the wearer is looking at.
-        let askedAt = Date()
-        var imageData: Data?
-        var startedStreamingForPhoto = false
-
-        // Start streaming if glasses are registered but not streaming. `startStreaming()` only
-        // returns after `session.start()` completes (isStreaming is already true here), so the
-        // old "poll up to 3s for isStreaming" loop + fixed 500ms sleep were dead weight that just
-        // kept the LED on longer. freshLiveFrame() below already waits for the first real frame,
-        // so drop the artificial delay entirely.
-        if glassesManager.isRegistered && !glassesManager.isStreaming {
-            print("[VoiceAgent] Starting glasses camera stream for photo...")
-            await glassesManager.startStreaming()
-            startedStreamingForPhoto = true
+        // Sight fix (v3.5): sight questions no longer go to the Live session at all.
+        // SightGate captures a frame proven fresh for THIS question and asks the
+        // vision model in ONE request carrying the question + that exact JPEG; the
+        // app speaks the gated answer itself (speakResponse also records it in
+        // History, same as the old path). The Live session never receives the
+        // question or a still frame, so it cannot answer sight from stale context
+        // or attach a late reply to a later turn.
+        await GeminiLiveService.shared.interrupt()
+        guard let rec = await SightGate.shared.answer(question: visionPromptFromCommand(prompt), source: "voice-command") else {
+            // Gate dropped a doubled/busy sight turn: stay silent, never double-answer.
+            NSLog("[OV] captureAndSendPhoto: sight gate busy - dropping this sight turn")
+            return
         }
-
-        // Capture straight from the live video stream. The glasses' one-shot photo API
-        // (session.capturePhoto) doesn't reliably deliver on this model/SDK — it times out
-        // after 5s — whereas a live frame is available immediately. freshLiveFrame() ensures
-        // the stream is running, waits for a verified-fresh frame, and restarts a stalled stream.
-        if let grab = await freshLiveFrame(notBefore: askedAt) {
-            if Date().timeIntervalSince(grab.capturedAt) <= 3 {
-                imageData = grab.data
-            } else {
-                NSLog("[OV] frame went stale before send — refusing to send it")
-            }
+        if rec.verdict == .noFrame || rec.verdict == .requestFailed {
+            var banner = "Couldn't capture a photo (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
+            if let detail = glassesManager.errorMessage { banner += " \(detail)" }
+            errorMessage = banner
         }
-
-        NSLog("[OV] captureAndSendPhoto result: %@ (streaming=%@, registered=%@)",
-              imageData == nil ? "NO IMAGE" : "\(imageData!.count) bytes",
-              glassesManager.isStreaming ? "yes" : "no",
-              glassesManager.isRegistered ? "yes" : "no")
-
-        // "Click and go": now that we have the photo, turn the glasses camera off immediately —
-        // before the (multi-second) model inference — so the LED doesn't stay on. Repeat photo
-        // commands restart the camera reliably via freshLiveFrame(). Skip in live video mode.
-        if imageData != nil && glassesManager.isStreaming && !isLiveVideoMode {
-            NSLog("[OV] photo captured — stopping camera (click and go)")
-            await glassesManager.stopStreaming()
-        }
-
-        // Send with or without image
-        NSLog("[DEBUG-sight] capture imageBytes=\(imageData?.count ?? 0) askedAt=\(askedAt)")
-        do {
-            if let imageData = imageData {
-                // The image is attached, so strip the "take a picture" wording — otherwise the
-                // VLM replies "I can't take photos / please provide an image" before describing.
-                let visionPrompt = visionPromptFromCommand(prompt)
-                NSLog("[OV] Sending message with photo (%d bytes), prompt: \"%@\"", imageData.count, visionPrompt)
-                try await sendPromptToActiveBackend(visionPrompt, imageData: imageData)
-            } else {
-                NSLog("[OV] No verified fresh frame — NOT sending to model; the app answers itself")
-                // Don't send a degraded text-only prompt to the model — that's what makes it
-                // reply "please provide an image", or worse, invent one (Dec 6: a "vintage
-                // 1993 Green Day Dookie t-shirt" described in detail while the wearer looked
-                // at a red Christmas tee). Tell the user directly and stop. The banner keeps
-                // the v3.2 diagnostic state and adds the glasses manager's own error, if any.
-                var banner = "Couldn't capture a photo (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
-                if let detail = glassesManager.errorMessage { banner += " \(detail)" }
-                errorMessage = banner
-                speakResponse("I can't see right now — the glasses camera isn't giving me a clear picture. Try again.")
-            }
-        } catch {
-            print("[VoiceAgent] Failed to send: \(error)")
-            errorMessage = "Failed to send: \(error.localizedDescription)"
-            agentState = isSessionActive ? .listening : .idle
-
-            // Stop streaming on error if we started it for this photo
-            if startedStreamingForPhoto && glassesManager.isStreaming {
-                await glassesManager.stopStreaming()
-            }
-        }
+        speakResponse(rec.answer)
     }
 
     /// Capture photo from glasses and return the data
@@ -2507,7 +2494,10 @@ final class VoiceAgentViewModel: ObservableObject {
         let user = userTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         let reply = aiTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reply.isEmpty, reply != historyLastLiveReply else { return }
-        if !user.isEmpty { ConversationManager.shared.addUserMessage(user) }
+        if !user.isEmpty {
+            NSLog("[DEBUG-dup] history user record via recordLiveTurn: \"%@\"", user)
+            ConversationManager.shared.addUserMessage(user)
+        }
         ConversationManager.shared.addAssistantMessage(reply)
         historyLastLiveReply = reply
         historyAwaitingReply = false
@@ -2572,36 +2562,15 @@ final class VoiceAgentViewModel: ObservableObject {
 
         let prompt = args["prompt"] as? String ?? "Please describe what you see in this image."
 
-        // Capture photo and send to OpenClaw for analysis
-        if let lastFrame = glassesManager.lastFrame,
-           // v3.4 gate: never analyse a stale frame as the current view.
-           Date().timeIntervalSince(glassesManager.lastFrameTime) <= 3,
-           let jpegData = lastFrame.jpegData(compressionQuality: 0.8) {
-            do {
-                try await OpenClawService.shared.sendMessage(prompt, imageData: jpegData)
-                completion("Image captured and sent for analysis.")
-            } catch {
-                completion("Failed to analyze scene: \(error.localizedDescription)")
-            }
-        } else if glassesManager.isStreaming {
-            // Try to capture a photo
-            await glassesManager.capturePhoto()
-            // Wait briefly for photo
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            if let photoData = glassesManager.lastPhotoData {
-                glassesManager.lastPhotoData = nil
-                do {
-                    try await OpenClawService.shared.sendMessage(prompt, imageData: photoData)
-                    completion("Photo captured and sent for analysis.")
-                } catch {
-                    completion("Failed to send photo: \(error.localizedDescription)")
-                }
-            } else {
-                completion("Failed to capture photo.")
-            }
-        } else {
-            completion("Camera is not available. Please connect glasses and start streaming first, or say 'start video stream' for live mode.")
+        // Sight fix (v3.5): a scene description is a sight answer — it goes through
+        // SightGate like every other one (frame captured for this question, question
+        // + JPEG in one gated request). The old path shipped whatever frame happened
+        // to be buffered to OpenClaw, with nothing tying the description to a frame.
+        guard let rec = await SightGate.shared.answer(question: prompt, source: "describe_scene") else {
+            completion("NO VERIFIED SIGHT (busy): tell the user to ask again, do NOT describe anything")
+            return
         }
+        completion(rec.answer)
     }
 }
 
