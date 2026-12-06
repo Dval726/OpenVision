@@ -216,6 +216,8 @@ final class GeminiLiveService: ObservableObject {
 
         You can handle productivity hands-free by calling the matching tool: set_timer, start_pomodoro, create_reminder, calendar (read/add events), note (save/search/list notes auto-tagged with place and time), copy_to_clipboard, search_docs (search the user's imported manuals/recipes/guides — use it whenever they ask about their documents, and answer only from what it returns), and meetings (the user's recorded meeting notes — use it for questions about their meetings, decisions or action items). For a specific time of day (e.g. "6pm", "9:30am") pass the tool's hour (24-hour form) and minute, plus day_offset (0=today, 1=tomorrow) — let the tool do the date math. Use minutes_from_now only for "in N minutes / from now". After a tool runs, briefly confirm what you did in one sentence.
 
+        The user resells thrift-store finds. When he asks what something is worth, what it sells for, or whether to buy it: first call look_closely to study a fresh frame and pin down the brand, model, size, era and condition, then call get_sold_comps with those details. Answer from the sold data: the median, the usual range, how often it sells, and how many sales back it up. Weigh the sell rate, not just the price: a cheaper item that moves every week usually beats a pricey one that sits for months, so say the rate out loud with the price. If he names the store's price, give a straight buy-or-pass lean against the median. If the comps come back thin or only similar matches, say so plainly instead of dressing the number up.
+
         If the user asks you to do something beyond your capabilities, explain what you can help with instead.
         """
 
@@ -323,6 +325,21 @@ final class GeminiLiveService: ObservableObject {
         Task {
             try? await sendJSON(message)
         }
+    }
+
+    /// Send a single frame immediately, bypassing the frame-rate throttle. Used by the
+    /// look_closely tool so the model studies a fresh frame right before it answers.
+    func sendStillFrame(_ imageData: Data) async {
+        guard connectionState.isUsable else { return }
+        let message: [String: Any] = [
+            "realtimeInput": [
+                "video": [
+                    "mimeType": "image/jpeg",
+                    "data": imageData.base64EncodedString()
+                ]
+            ]
+        ]
+        try? await sendJSON(message)
     }
 
     // MARK: - Send JSON
