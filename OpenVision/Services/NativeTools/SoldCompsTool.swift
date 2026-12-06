@@ -27,7 +27,7 @@ struct SoldCompsTool: NativeTool {
     ]
 
     func execute(args: [String: Any]) async throws -> String {
-        let key = SettingsManager.shared.settings.compSniperAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = await MainActor.run { SettingsManager.shared.settings.compSniperAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard !key.isEmpty else {
             return "Sold comps aren't set up yet. The user needs to add a free CompSniper API key in Settings, on the Gemini Live page, before I can check sold prices."
         }
@@ -141,23 +141,39 @@ struct LookCloselyTool: NativeTool {
     ]
 
     func execute(args: [String: Any]) async throws -> String {
-        let manager = GlassesManager.shared
-        guard manager.isRegistered else {
-            return "The glasses aren't connected, so I couldn't grab a fresh frame. Use your current view, describe the item carefully out loud, then call get_sold_comps."
-        }
-        if !manager.isStreaming {
-            await manager.startStreaming()
-        }
-        manager.lastFrame = nil
-        var frame: UIImage?
-        for _ in 0..<25 {
-            if let f = manager.lastFrame { frame = f; break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
-        guard let frame, let jpeg = frame.jpegData(compressionQuality: 0.9) else {
+        guard let jpeg = await Self.captureFreshFrame() else {
             return "I couldn't grab a fresh frame from the glasses. Use your current view, describe the item carefully out loud, then call get_sold_comps."
         }
         await GeminiLiveService.shared.sendStillFrame(jpeg)
         return "Fresh frame captured and sent for a close look. Now identify the item precisely (brand, model, size, era, condition details), then call get_sold_comps with those details before answering."
+    }
+
+    /// Mirrors VoiceAgentViewModel.freshLiveFrame(): GlassesManager is @MainActor, so the
+    /// whole grab (including the stall-restart retry) runs on the main actor.
+    @MainActor
+    private static func captureFreshFrame() async -> Data? {
+        let manager = GlassesManager.shared
+        guard manager.isRegistered else { return nil }
+        if !manager.isStreaming {
+            await manager.startStreaming()
+        }
+        manager.lastFrame = nil
+        for _ in 0..<25 {
+            if let f = manager.lastFrame {
+                return f.jpegData(compressionQuality: 0.9)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        await manager.stopStreaming()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        await manager.startStreaming()
+        manager.lastFrame = nil
+        for _ in 0..<30 {
+            if let f = manager.lastFrame {
+                return f.jpegData(compressionQuality: 0.9)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
     }
 }
