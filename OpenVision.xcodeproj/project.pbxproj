@@ -72,6 +72,7 @@
 		79216FADF7B5CD556FD6FDEE /* FaceRecognitionService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D80EDF3FFC20786ED7F6654 /* FaceRecognitionService.swift */; };
 		79C519EDCA508C00DAAB1F6E /* VoiceSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42C04946FFC3B3A9DE78573 /* VoiceSettingsView.swift */; };
 		7A0FECD93C32597CA6659BC9 /* TimerTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = 605D6841BA373D249632606F /* TimerTool.swift */; };
+		A1C0DE57000000000000B001 /* SoldCompsTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0DE57000000000000F001 /* SoldCompsTool.swift */; };
 		7C118644498027D47E828115 /* wake_word_ding.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = 98C627C6F13B708A7A8D2CDA /* wake_word_ding.mp3 */; };
 		7CA534599CCCA8F8F6D0F2E9 /* FrameChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD61D89B52FA30C43C174DED /* FrameChange.swift */; };
 		7CE3313B3D27BADF471BC662 /* AIBackendConformances.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0861272700BD040456BCAFE /* AIBackendConformances.swift */; };
@@ -193,6 +194,7 @@
 		5D83F733F1799E2675A34CC4 /* OpenAISettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAISettingsView.swift; sourceTree = "<group>"; };
 		601D21AA8114E457F40C6C4A /* VoiceAgentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceAgentView.swift; sourceTree = "<group>"; };
 		605D6841BA373D249632606F /* TimerTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerTool.swift; sourceTree = "<group>"; };
+		A1C0DE57000000000000F001 /* SoldCompsTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoldCompsTool.swift; sourceTree = "<group>"; };
 		60E2210A5A20177647BDB5AD /* Config.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Config.swift; sourceTree = "<group>"; };
 		6102B753E2737E698B780C8E /* HermesSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HermesSettingsView.swift; sourceTree = "<group>"; };
 		6188DD26571BACB30096654D /* Conversation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Conversation.swift; sourceTree = "<group>"; };
@@ -647,6 +649,7 @@
 				45142B60B3D9295D07A3107F /* PomodoroTool.swift */,
 				356A075E2D281F1FF15A67C3 /* ReminderTool.swift */,
 				605D6841BA373D249632606F /* TimerTool.swift */,
+				A1C0DE57000000000000F001 /* SoldCompsTool.swift */,
 			);
 			path = NativeTools;
 			sourceTree = "<group>";
@@ -1002,6 +1005,7 @@
 				9C57BDC2BF482048DD9EDEBD /* TelemetrySettingsView.swift in Sources */,
 				456B4E46EE405F5C8F45B04D /* Theme.swift in Sources */,
 				7A0FECD93C32597CA6659BC9 /* TimerTool.swift in Sources */,
+				A1C0DE57000000000000B001 /* SoldCompsTool.swift in Sources */,
 				BFD9D5E86289F987AC6931B8 /* TranscriptBubble.swift in Sources */,
 				B512221CD0B3CD3273D5B08C /* TurnTimeline.swift in Sources */,
 				8BB3557D9BE4E9F2399BDBC1 /* VoiceAgentView.swift in Sources */,
