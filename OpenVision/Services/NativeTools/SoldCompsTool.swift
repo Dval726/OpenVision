@@ -130,8 +130,8 @@ struct SoldCompsTool: NativeTool {
 
 /// Grab a fresh frame from the glasses stream and push it into the live session so the
 /// model studies a sharp, current frame before identifying/pricing an item. Mirrors the
-/// view model's own freshLiveFrame() approach: the one-shot photo API is unreliable on
-/// this SDK, a live frame is not.
+/// view model's own freshLiveFrame(notBefore:) approach: the one-shot photo API is
+/// unreliable on this SDK, a live frame is not.
 struct LookCloselyTool: NativeTool {
     let name = "look_closely"
     let description = "Grab a fresh, sharp frame from the glasses camera and study it before answering. Use FIRST whenever the user asks what something is worth or whether to buy it: look closely, identify the brand, model, size, era and condition from the frame, then call get_sold_comps with those details."
@@ -142,14 +142,23 @@ struct LookCloselyTool: NativeTool {
 
     func execute(args: [String: Any]) async throws -> String {
         guard let jpeg = await Self.captureFreshFrame() else {
-            return "I couldn't grab a fresh frame from the glasses. Use your current view, describe the item carefully out loud, then call get_sold_comps."
+            // v3.4: the old failure text ordered the model to "use your current view,
+            // describe the item carefully" — but in backend mode the model HAS no current
+            // view (no frames stream to the Live session; a still arrives only via this
+            // tool or a photo command), so it invented an item and priced the invention.
+            // Fail closed: no frame means no description, no comps, no price.
+            return "No frame could be captured from the glasses camera, so you cannot see the item right now. Tell the user you can't see it right now. Do NOT describe the item, do NOT guess any detail about it, and do NOT call get_sold_comps or state any price — there is nothing verified to base it on."
         }
         await GeminiLiveService.shared.sendStillFrame(jpeg)
         return "Fresh frame captured and sent for a close look. Now identify the item precisely (brand, model, size, era, condition details), then call get_sold_comps with those details before answering."
     }
 
-    /// Mirrors VoiceAgentViewModel.freshLiveFrame(): GlassesManager is @MainActor, so the
-    /// whole grab (including the stall-restart retry) runs on the main actor.
+    /// Mirrors VoiceAgentViewModel.freshLiveFrame(notBefore:): GlassesManager is
+    /// @MainActor, so the whole grab (including the stall-restart retry) runs on the
+    /// main actor. v3.4: same gate as the view model — a frame counts only if it was
+    /// received after this grab started AND a newer frame follows it (proof the stream
+    /// is flowing, not a one-off buffered/warm-up frame handed over at stream start).
+    /// The old version returned the first frame to land after clearing lastFrame.
     @MainActor
     private static func captureFreshFrame() async -> Data? {
         let manager = GlassesManager.shared
@@ -157,22 +166,32 @@ struct LookCloselyTool: NativeTool {
         if !manager.isStreaming {
             await manager.startStreaming()
         }
-        manager.lastFrame = nil
-        for _ in 0..<25 {
-            if let f = manager.lastFrame {
-                return f.jpegData(compressionQuality: 0.9)
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        let grabStart = Date()
+        if let hit = await flowingFrame(manager: manager, notBefore: grabStart, timeout: 2.5) {
+            return hit
         }
         await manager.stopStreaming()
         try? await Task.sleep(nanoseconds: 400_000_000)
         await manager.startStreaming()
+        return await flowingFrame(manager: manager, notBefore: grabStart, timeout: 2.5)
+    }
+
+    @MainActor
+    private static func flowingFrame(manager: GlassesManager, notBefore: Date, timeout: TimeInterval) async -> Data? {
         manager.lastFrame = nil
-        for _ in 0..<30 {
+        let deadline = Date().addingTimeInterval(timeout)
+        var firstSeenAt: Date?
+        while Date() < deadline {
             if let f = manager.lastFrame {
-                return f.jpegData(compressionQuality: 0.9)
+                let t = manager.lastFrameTime
+                if t >= notBefore {
+                    if let first = firstSeenAt, t > first {
+                        return f.jpegData(compressionQuality: 0.9)
+                    }
+                    if firstSeenAt == nil { firstSeenAt = t }
+                }
             }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: 80_000_000)
         }
         return nil
     }
