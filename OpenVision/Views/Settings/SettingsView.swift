@@ -122,6 +122,12 @@ struct SettingsView: View {
                         Label("Telemetry", systemImage: "chart.line.uptrend.xyaxis")
                     }
 
+                    NavigationLink {
+                        SightLogView()
+                    } label: {
+                        Label("Sight Log", systemImage: "eye")
+                    }
+
                     Toggle(isOn: $settingsManager.settings.autoReconnect) {
                         Label("Auto-Reconnect", systemImage: "arrow.triangle.2.circlepath")
                     }
