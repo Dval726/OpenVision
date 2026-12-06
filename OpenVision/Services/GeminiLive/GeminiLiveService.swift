@@ -383,6 +383,24 @@ final class GeminiLiveService: ObservableObject {
             return
         }
 
+        // Debug: log every top-level key the server sends so nothing is invisible
+        print("[GeminiLive] Server message keys: \(json.keys.sorted())")
+
+        // Server error - surface it instead of dropping it silently (v3.1 fix:
+        // before this, an error from the server matched no branch and vanished,
+        // which presented as "thinking, then nothing" on every question)
+        if let error = json["error"] as? [String: Any] {
+            let code = error["code"] as? Int ?? -1
+            let message = error["message"] as? String ?? "Unknown server error"
+            let status = error["status"] as? String ?? ""
+            let full = "Gemini error \(code): \(message) \(status)".trimmingCharacters(in: .whitespaces)
+            print("[GeminiLive] SERVER ERROR: \(full)")
+            lastError = full
+            connectionState = .failed(full)
+            onConnectionStateChanged?(connectionState)
+            return
+        }
+
         // Setup complete
         if json["setupComplete"] != nil {
             isSetupComplete = true
@@ -476,6 +494,14 @@ final class GeminiLiveService: ObservableObject {
         if let inputTranscription = content["inputTranscription"] as? [String: Any],
            let text = inputTranscription["text"] as? String {
             onInputTranscription?(text)
+        }
+
+        // Output transcription (the model's words as text) - nested inside
+        // serverContent by the Live API; v3.1 adds this so an answer is at
+        // least visible on screen even if audio playback fails
+        if let outputTranscription = content["outputTranscription"] as? [String: Any],
+           let text = outputTranscription["text"] as? String, !text.isEmpty {
+            onOutputTranscription?(text)
         }
     }
 
