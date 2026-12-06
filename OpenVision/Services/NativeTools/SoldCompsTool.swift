@@ -141,16 +141,12 @@ struct LookCloselyTool: NativeTool {
     ]
 
     func execute(args: [String: Any]) async throws -> String {
-        guard let jpeg = await Self.captureFreshFrame() else {
-            // v3.4: the old failure text ordered the model to "use your current view,
-            // describe the item carefully" — but in backend mode the model HAS no current
-            // view (no frames stream to the Live session; a still arrives only via this
-            // tool or a photo command), so it invented an item and priced the invention.
-            // Fail closed: no frame means no description, no comps, no price.
-            return "No frame could be captured from the glasses camera, so you cannot see the item right now. Tell the user you can't see it right now. Do NOT describe the item, do NOT guess any detail about it, and do NOT call get_sold_comps or state any price — there is nothing verified to base it on."
-        }
-        await GeminiLiveService.shared.sendStillFrame(jpeg)
-        return "Fresh frame captured and sent for a close look. Now identify the item precisely (brand, model, size, era, condition details), then call get_sold_comps with those details before answering."
+        // Sight fix (v3.5): identification now comes from SightGate — a frame
+        // captured for this exact question, sent with the question in ONE gated
+        // request. The tool returns only the gate's verified result; the model
+        // repeats it and may not add detail, or price anything, from anything else.
+        return await SightGate.shared.toolResult(question:
+            "Identify this item: brand, model, size, era and condition. State only what is visible or readable on labels/tags; say what is not readable.")
     }
 
     /// Mirrors VoiceAgentViewModel.freshLiveFrame(notBefore:): GlassesManager is
