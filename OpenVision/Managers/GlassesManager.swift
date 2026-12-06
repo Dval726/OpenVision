@@ -173,11 +173,18 @@ final class GlassesManager: ObservableObject {
             guard status == .granted else {
                 errorMessage = "Camera permission denied"
                 print("[GlassesManager] Camera permission not granted")
+                isStreaming = false
+                NSLog("[DEBUG-sight] startStreaming failed: camera permission status=%@", "\(status)")
                 return
             }
         } catch {
             errorMessage = "Permission error: \(error.localizedDescription)"
             print("[GlassesManager] Permission error: \(error)")
+            // Sight fix (Step 3): log the failure with the device state the SDK
+            // exposes — this is the path that produced "All discovered devices are
+            // powered off or disconnected" while the glasses were on Davian's face.
+            isStreaming = false
+            NSLog("[DEBUG-sight] startStreaming failed at permission check: %@ (device=%@, registered=%@)", error.localizedDescription, connectedDevice ?? "none", isRegistered ? "yes" : "no")
             return
         }
 
@@ -233,6 +240,8 @@ final class GlassesManager: ObservableObject {
                 dumpSDKLogs(since: 30)
                 session.stop()
                 deviceSession = nil
+                isStreaming = false
+                NSLog("[DEBUG-sight] startStreaming failed: device session never reached .started")
                 return
             }
 
@@ -241,6 +250,8 @@ final class GlassesManager: ObservableObject {
                 print("[GlassesManager] addCamera returned nil")
                 session.stop()
                 deviceSession = nil
+                isStreaming = false
+                NSLog("[DEBUG-sight] startStreaming failed: addCamera returned nil")
                 return
             }
             camera = cam
@@ -255,6 +266,8 @@ final class GlassesManager: ObservableObject {
             cleanupStreamListeners()
             camera = nil
             deviceSession = nil
+            isStreaming = false
+            NSLog("[DEBUG-sight] startStreaming failed: %@", error.localizedDescription)
         }
     }
 
