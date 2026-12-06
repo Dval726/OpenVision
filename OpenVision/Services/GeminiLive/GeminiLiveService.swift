@@ -59,6 +59,34 @@ final class GeminiLiveService: ObservableObject {
 
     private var lastUserSpeechEnd: Date?
 
+    // MARK: - Transcription Accumulation (v3.3)
+
+    // The Live API delivers input/output transcription as INCREMENTAL chunks
+    // (a word or fragment per message), not the full text-so-far. The callbacks
+    // below therefore emit the ACCUMULATED per-turn text: consumers assign the
+    // emitted value as the whole reply (aiTranscript = text), so emitting raw
+    // chunks made the caption show one word at a time and History persist only
+    // the final fragment ("AM.", "Tallahassee."). Buffers reset at each turn
+    // boundary (turnComplete / interrupted / new session setup), so the text a
+    // consumer holds at turnComplete is the complete turn.
+    private var outputTranscriptionBuffer = ""
+    private var inputTranscriptionBuffer = ""
+
+    private func emitOutputTranscription(_ chunk: String) {
+        outputTranscriptionBuffer += chunk
+        onOutputTranscription?(outputTranscriptionBuffer)
+    }
+
+    private func emitInputTranscription(_ chunk: String) {
+        inputTranscriptionBuffer += chunk
+        onInputTranscription?(inputTranscriptionBuffer)
+    }
+
+    private func resetTranscriptionBuffers() {
+        outputTranscriptionBuffer = ""
+        inputTranscriptionBuffer = ""
+    }
+
     // MARK: - Initialization
 
     private init() {}
@@ -413,6 +441,7 @@ final class GeminiLiveService: ObservableObject {
         // Setup complete
         if json["setupComplete"] != nil {
             isSetupComplete = true
+            resetTranscriptionBuffers()
             return
         }
 
@@ -426,7 +455,7 @@ final class GeminiLiveService: ObservableObject {
         if let inputTranscription = json["inputTranscription"] as? [String: Any],
            let text = inputTranscription["text"] as? String, !text.isEmpty {
             print("[GeminiLive] User said: \(text)")
-            onInputTranscription?(text)
+            emitInputTranscription(text)
             return
         }
 
@@ -486,7 +515,7 @@ final class GeminiLiveService: ObservableObject {
 
                 // Text (transcription)
                 if let text = part["text"] as? String {
-                    onOutputTranscription?(text)
+                    emitOutputTranscription(text)
                 }
             }
         }
@@ -494,7 +523,7 @@ final class GeminiLiveService: ObservableObject {
         // Input transcription
         if let inputTranscription = content["inputTranscription"] as? [String: Any],
            let text = inputTranscription["text"] as? String {
-            onInputTranscription?(text)
+            emitInputTranscription(text)
         }
 
         // Output transcription (the model's words as text) - nested inside
@@ -502,20 +531,25 @@ final class GeminiLiveService: ObservableObject {
         // least visible on screen even if audio playback fails
         if let outputTranscription = content["outputTranscription"] as? [String: Any],
            let text = outputTranscription["text"] as? String, !text.isEmpty {
-            onOutputTranscription?(text)
+            emitOutputTranscription(text)
         }
 
         // Turn lifecycle flags — handled AFTER the content above (v3.2).
         if content["turnComplete"] as? Bool == true {
             isModelSpeaking = false
             isProcessing = false
+            // Consumers commit the accumulated text (already emitted in full)
+            // inside onTurnComplete; only then clear the buffers so the next
+            // turn starts empty (v3.3).
             onTurnComplete?()
+            resetTranscriptionBuffers()
             return
         }
 
         if content["interrupted"] as? Bool == true {
             isModelSpeaking = false
             isProcessing = false
+            resetTranscriptionBuffers()
             return
         }
     }
