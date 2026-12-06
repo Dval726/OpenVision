@@ -120,6 +120,12 @@ extension AppleFoundationService: AIBackend {
 extension GeminiLiveService: AIBackend {
     var backendType: AIBackendType { .geminiLive }
 
+    /// Photo commands: the captured frame is injected into the Live session as a
+    /// still (sendStillFrame) immediately before the text turn, so the model
+    /// actually sees what the user is looking at. Previously supportsImageInput
+    /// defaulted to false and the photo was silently discarded.
+    var supportsImageInput: Bool { true }
+
     /// Gemini Live is a streaming session: replies arrive via onOutputTranscription /
     /// onTurnComplete (wired by the voice agent), not a whole-message callback — so the
     /// request/response callbacks are intentionally inert here.
@@ -134,6 +140,9 @@ extension GeminiLiveService: AIBackend {
 
     /// Video frames stream continuously in live mode; a "message" is just a text turn.
     func sendMessage(_ text: String, imageData: Data?) async throws {
+        if let imageData {
+            await sendStillFrame(imageData)
+        }
         try await sendText(text)
     }
 
