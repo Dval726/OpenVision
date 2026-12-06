@@ -2238,6 +2238,7 @@ final class VoiceAgentViewModel: ObservableObject {
             // Gate dropped a doubled/busy sight turn (sightfix4): say so instead
             // of going silent - but never start a second capture.
             NSLog("[OV] captureAndSendPhoto: sight gate busy - dropping this sight turn")
+            aiTranscript = "One moment, still looking."
             speakResponse("One moment, still looking.")
             return
         }
@@ -2264,6 +2265,10 @@ final class VoiceAgentViewModel: ObservableObject {
                 finalText = "\(rec.answer) I don't have sold comps for it, so I won't guess a price."
             }
         }
+        // sightfix4: set the same reply state a normal reply sets in
+        // onAgentMessage (aiTranscript) so the gate's words show on the
+        // Voice screen next to his question.
+        aiTranscript = finalText
         speakResponse(finalText, verifiedSight: true)
     }
 
