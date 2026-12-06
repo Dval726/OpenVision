@@ -371,6 +371,7 @@ final class GeminiLiveService: ObservableObject {
     /// Send a single frame immediately, bypassing the frame-rate throttle. Used by the
     /// look_closely tool so the model studies a fresh frame right before it answers.
     func sendStillFrame(_ imageData: Data) async {
+        NSLog("[DEBUG-sight] sendStillFrame bytes=\(imageData.count) at=\(Date())")
         guard connectionState.isUsable else { return }
         let message: [String: Any] = [
             "realtimeInput": [
