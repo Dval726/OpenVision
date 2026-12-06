@@ -15,7 +15,7 @@ enum GatedVision {
     /// Set once at launch to read the Gemini key from Settings (do not hardcode keys), e.g.
     /// GatedVision.apiKeyProvider = { SettingsManager.shared.settings.<geminiKeyProperty> }
     static var apiKeyProvider: () -> String = { "" }
-    static let model = "gemini-2.5-flash"
+    static let model = "gemini-3.5-flash-lite"  // sightfix3: 2.5-flash retired for new users (Google 404, Dec 6 test)
 
     struct Reply {
         let visible: Bool
