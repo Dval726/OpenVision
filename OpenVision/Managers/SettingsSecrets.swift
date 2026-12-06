@@ -15,6 +15,7 @@ enum SettingsSecrets {
     static let fields: [(account: String, keyPath: WritableKeyPath<AppSettings, String>)] = [
         ("openClawAuthToken", \.openClawAuthToken),
         ("geminiAPIKey", \.geminiAPIKey),
+        ("compSniperAPIKey", \.compSniperAPIKey),
         ("openAIAPIKey", \.openAIAPIKey),
         ("grokAPIKey", \.grokAPIKey),
         ("hermesAPIKey", \.hermesAPIKey),
