@@ -66,6 +66,9 @@
 		738FE89FA077FF411C6A61E6 /* MetricsSink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DF86D1FC1522C82B8B5EE16 /* MetricsSink.swift */; };
 		758F66B632E8A1CBDBB40094 /* OpenClawSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAFCA981F220C3F978645D70 /* OpenClawSettingsView.swift */; };
 		7694BA570FF3ACCF29E2C5C9 /* GeminiLiveService.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADCFF581A7AE50FBF35EA257 /* GeminiLiveService.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* SightGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5D /* SightGate.swift */; };
+		A1B2C3D4E5F60718293A4B5E /* SightProvenance.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5F /* SightProvenance.swift */; };
+		A1B2C3D4E5F60718293A4B60 /* SightLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B61 /* SightLogView.swift */; };
 		76DA2FC29801D65B3EB0570D /* NeuralVoiceListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BD412B34D09394FE85F0181 /* NeuralVoiceListView.swift */; };
 		785BA1918981FE85679CC48E /* NativeToolSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392E993CFE4CF74C349B9CD9 /* NativeToolSupport.swift */; };
 		788325C7CD43F35F069DCDCE /* ConversationListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E89F8710F8A609C73C717C0 /* ConversationListView.swift */; };
@@ -230,6 +233,9 @@
 		ACA3BB4BDC73148785327C9A /* OpenVisionTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		ADC230E2AE44E5132DC5AB01 /* SettingsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsManager.swift; sourceTree = "<group>"; };
 		ADCFF581A7AE50FBF35EA257 /* GeminiLiveService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeminiLiveService.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5D /* SightGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightGate.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B5F /* SightProvenance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightProvenance.swift; sourceTree = "<group>"; };
+		A1B2C3D4E5F60718293A4B61 /* SightLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SightLogView.swift; sourceTree = "<group>"; };
 		B2B78D6C28BEFF1F8426997C /* AudioCaptureService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioCaptureService.swift; sourceTree = "<group>"; };
 		B2FD4A9B156D92B468B28864 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		B50F1F8FB3F5F4D700EA591B /* SettingsSecrets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSecrets.swift; sourceTree = "<group>"; };
@@ -402,6 +408,9 @@
 			isa = PBXGroup;
 			children = (
 				ADCFF581A7AE50FBF35EA257 /* GeminiLiveService.swift */,
+				A1B2C3D4E5F60718293A4B5D /* SightGate.swift */,
+				A1B2C3D4E5F60718293A4B5F /* SightProvenance.swift */,
+				A1B2C3D4E5F60718293A4B61 /* SightLogView.swift */,
 				2612B6630DAE1360F7FBFEE5 /* GeminiVisionService.swift */,
 			);
 			path = GeminiLive;
@@ -942,6 +951,9 @@
 				79216FADF7B5CD556FD6FDEE /* FaceRecognitionService.swift in Sources */,
 				7CA534599CCCA8F8F6D0F2E9 /* FrameChange.swift in Sources */,
 				7694BA570FF3ACCF29E2C5C9 /* GeminiLiveService.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* SightGate.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5E /* SightProvenance.swift in Sources */,
+				A1B2C3D4E5F60718293A4B60 /* SightLogView.swift in Sources */,
 				F1D86E9A3AB2A994A205AB83 /* GeminiSettingsView.swift in Sources */,
 				BFC445B65C5C0BE610EC719E /* GeminiVisionService.swift in Sources */,
 				62B472287A9628E0E6FB377D /* GemmaLocalService.swift in Sources */,
