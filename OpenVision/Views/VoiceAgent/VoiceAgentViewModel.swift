@@ -78,6 +78,9 @@ final class VoiceAgentViewModel: ObservableObject {
     /// History (live modes): last streamed AI turn already recorded, to dedupe turn-complete events.
     private var historyLastLiveReply = ""
 
+    /// Gemini backend mode: true once any model audio chunk arrived this turn.
+    private var geminiReplyAudioPlayed = false
+
     /// Frame counter for logging
     private var videoFrameCount: Int = 0
 
@@ -324,6 +327,14 @@ final class VoiceAgentViewModel: ObservableObject {
                     // On-device Apple model — text only; camera commands guide to a cloud backend.
 
                 case .geminiLive:
+                    // The playback engine must exist before the first reply arrives;
+                    // previously it was only created for Live Video mode.
+                    do {
+                        try audioPlayback.setup()
+                    } catch {
+                        print("[VoiceAgent] Failed to setup audio playback: \(error)")
+                    }
+
                     try await GeminiLiveService.shared.connect()
                     // Start glasses streaming for Gemini Live mode
                     if glassesManager.isRegistered && !glassesManager.isStreaming {
@@ -851,6 +862,15 @@ final class VoiceAgentViewModel: ObservableObject {
             self?.aiTranscript = text
         }
 
+        // Gemini Live backend mode: the model replies in AUDIO (responseModalities
+        // is ["AUDIO"]). This callback was previously only wired in Live Video
+        // mode, so in backend mode every reply was silently dropped - the app
+        // looked "connected", showed "thinking", and never made a sound.
+        GeminiLiveService.shared.onAudioReceived = { [weak self] data in
+            self?.geminiReplyAudioPlayed = true
+            self?.audioPlayback.playAudio(data: data)
+        }
+
         GeminiLiveService.shared.onTurnComplete = { [weak self] in
             guard let self else { return }
             // Cloud live turns can only be COUNTED: the server does VAD, so the client never
@@ -860,6 +880,16 @@ final class VoiceAgentViewModel: ObservableObject {
             self.agentState = self.isSessionActive ? .listening : .idle
             self.voiceCommandService.enterConversationMode()
             // History: persist this Gemini Live exchange (transcript only, no frames).
+            // Fallback: if the turn produced a transcription but no audio ever
+            // reached playback, speak the text so the user still gets the answer.
+            if !self.geminiReplyAudioPlayed {
+                let reply = self.aiTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !reply.isEmpty {
+                    self.ttsService.speak(reply)
+                }
+            }
+            self.geminiReplyAudioPlayed = false
+
             self.recordLiveTurn()
         }
     }
@@ -1031,6 +1061,7 @@ final class VoiceAgentViewModel: ObservableObject {
                 print("[VoiceAgent] Photo command on \(backend.backendType.displayName) — capturing...")
                 await captureAndSendPhoto(withPrompt: command)
             } else {
+                if settingsManager.settings.aiBackend == .geminiLive { geminiReplyAudioPlayed = false }
                 try await backend.sendMessage(command, imageData: nil)
             }
             // OpenAI, Grok and Hermes are plain request/response with no session to keep "thinking" alive —
@@ -1738,7 +1769,7 @@ final class VoiceAgentViewModel: ObservableObject {
             await glassesManager.startStreaming()
         }
         guard glassesManager.isStreaming else {
-            errorMessage = "Couldn't start the glasses camera to record."
+            errorMessage = glassesManager.errorMessage ?? "Couldn't start the glasses camera to record."
             return
         }
 
