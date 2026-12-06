@@ -178,6 +178,9 @@ struct AppSettings: Codable, Equatable {
     /// Google Gemini API key
     var geminiAPIKey: String = ""
 
+    /// CompSniper API key (powers the get_sold_comps tool: real eBay sold prices)
+    var compSniperAPIKey: String = ""
+
     // MARK: - OpenAI Configuration
 
     /// API key, or a ChatGPT subscription sign-in (tokens live in the Keychain, not here).
