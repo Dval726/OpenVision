@@ -188,9 +188,13 @@ final class GeminiLiveService: ObservableObject {
                     "automaticActivityDetection": [
                         "disabled": false,
                         "startOfSpeechSensitivity": "START_SENSITIVITY_HIGH",
-                        "endOfSpeechSensitivity": "END_SENSITIVITY_LOW",
+                        // v3.2 fix: was END_SENSITIVITY_LOW — per the Live API reference,
+                        // LOW "ends speech less often". On a continuously streaming mic
+                        // that can hold the user's turn open indefinitely (no turn end,
+                        // no generation, total silence). HIGH is the API default.
+                        "endOfSpeechSensitivity": "END_SENSITIVITY_HIGH",
                         "prefixPaddingMs": 40,
-                        "silenceDurationMs": 500
+                        "silenceDurationMs": 800
                     ],
                     "activityHandling": "START_OF_ACTIVITY_INTERRUPTS",
                     "turnCoverage": "TURN_INCLUDES_ALL_INPUT"
@@ -351,7 +355,12 @@ final class GeminiLiveService: ObservableObject {
         }
 
         let data = try JSONSerialization.data(withJSONObject: object)
-        try await webSocket.send(.data(data))
+        // v3.2 fix: the Live API wire format is JSON in WebSocket TEXT frames
+        // ("Each frame is exactly one WebSocket text message" — Google's
+        // client/server message reference; every official raw-WebSocket example
+        // sends JSON.stringify / json.dumps, i.e. text). We were sending binary
+        // (.data) frames. Send text to match the documented contract exactly.
+        try await webSocket.send(.string(String(decoding: data, as: UTF8.self)))
     }
 
     // MARK: - Receive Loop
@@ -446,20 +455,12 @@ final class GeminiLiveService: ObservableObject {
 
     /// Handle server content
     private func handleServerContent(_ content: [String: Any]) {
-        // Check if turn complete
-        if content["turnComplete"] as? Bool == true {
-            isModelSpeaking = false
-            isProcessing = false
-            onTurnComplete?()
-            return
-        }
-
-        // Check if interrupted
-        if content["interrupted"] as? Bool == true {
-            isModelSpeaking = false
-            isProcessing = false
-            return
-        }
+        // v3.2 fix: process modelTurn parts and transcriptions FIRST, and only
+        // then honor turnComplete/interrupted. The old order returned early on
+        // turnComplete, so any message that carried final audio/text parts
+        // together with the turnComplete flag would have thrown the content
+        // away. (Docs say turnComplete normally arrives as its own message —
+        // this ordering makes the client correct either way.)
 
         // Model turn
         if let modelTurn = content["modelTurn"] as? [String: Any],
@@ -502,6 +503,20 @@ final class GeminiLiveService: ObservableObject {
         if let outputTranscription = content["outputTranscription"] as? [String: Any],
            let text = outputTranscription["text"] as? String, !text.isEmpty {
             onOutputTranscription?(text)
+        }
+
+        // Turn lifecycle flags — handled AFTER the content above (v3.2).
+        if content["turnComplete"] as? Bool == true {
+            isModelSpeaking = false
+            isProcessing = false
+            onTurnComplete?()
+            return
+        }
+
+        if content["interrupted"] as? Bool == true {
+            isModelSpeaking = false
+            isProcessing = false
+            return
         }
     }
 
