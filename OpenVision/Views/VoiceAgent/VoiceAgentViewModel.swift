@@ -1039,15 +1039,13 @@ final class VoiceAgentViewModel: ObservableObject {
 
         agentState = .thinking
 
-        // Check if this is a vision-related command
-        // Keywords for "take a photo" - capture and send to OpenClaw
-        let photoKeywords = ["take a photo", "take a picture", "take photo", "take picture",
-                            "capture a photo", "capture photo", "snap a photo", "snap a picture",
-                            "what do you see", "what are you looking at", "look at this",
-                            "what's in front of me", "describe what you see", "what is this",
-                            "what am i looking at", "can you see"]
-
-        let isPhotoCommand = photoKeywords.contains { lowerCommand.contains($0) }
+        // Check if this is a vision-related command. v3.4: the matcher moved into
+        // isVisionCommand and grew — the old 16-phrase list missed plain sight questions
+        // like "how many fingers am I holding up", which then reached the model as bare
+        // text with NO image, and the model answered them anyway (Dec 6 finger tests:
+        // three confident "can't see clearly" replies about an image it never received).
+        // Any sight question must route to the gated capture below, whatever its phrasing.
+        let isPhotoCommand = Self.isVisionCommand(lowerCommand)
 
         // Drive whichever backend is selected through the AIBackend protocol — capabilities
         // (localLLM, supportsImageInput) decide the path, not concrete service types.
@@ -1579,7 +1577,10 @@ final class VoiceAgentViewModel: ObservableObject {
     }
 
     /// Wait a brief `settle` for head motion to stop, then return the freshest camera frame that's
-    /// genuinely recent (stream not stalled). Falls back to whatever frame we have after `maxWait`.
+    /// genuinely recent (stream not stalled). Returns nil after `maxWait` if no fresh frame
+    /// arrived — v3.4 removed the stale fallback: the caller already answers a nil with a
+    /// spoken can't-see, while describing an old frame presents a scene the wearer has
+    /// already left as if it were the current view. That is a guess, and guesses are banned.
     /// This is the "current view, not a stale glimpse" grab for live video.
     private func freshestGlassesFrame(settle: TimeInterval, maxWait: TimeInterval) async -> UIImage? {
         try? await Task.sleep(nanoseconds: UInt64(settle * 1_000_000_000))
@@ -1593,7 +1594,7 @@ final class VoiceAgentViewModel: ObservableObject {
             }
             try? await Task.sleep(nanoseconds: 80_000_000)   // 80ms poll
         }
-        return glassesManager.lastFrame   // fallback: better an old frame than nothing
+        return nil   // v3.4: was "better an old frame than nothing" — fail closed instead
     }
 
     /// Stop live video mode
@@ -1712,6 +1713,43 @@ final class VoiceAgentViewModel: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Deterministic vision-intent check for spoken commands (the codebase's standing
+    /// small-model-routing lesson: phrase checks, not model guesses). A match routes the
+    /// command to the gated photo capture; a miss sends it as a plain text turn, so this
+    /// list is the ONLY thing standing between a sight question and an imageless model.
+    /// v3.4 widened it well past the original photo triggers — counting, reading, color,
+    /// and identification questions are sight questions too. It cannot catch every
+    /// conceivable phrasing; the backstops are the model's no-guess system instruction
+    /// and the gated capture itself (see PATCH-NOTES v3.4).
+    private static func isVisionCommand(_ lowerCommand: String) -> Bool {
+        let phrases = [
+            // Photo triggers (the original list).
+            "take a photo", "take a picture", "take photo", "take picture",
+            "capture a photo", "capture photo", "snap a photo", "snap a picture",
+            "look at this", "look at that",
+            // Direct sight questions.
+            "what do you see", "what can you see", "do you see", "can you see",
+            "what are you looking at", "what am i looking at", "describe what you see",
+            "describe this", "describe that", "tell me what you see",
+            "what's in front of me", "what is in front of me", "in front of me",
+            // Identification.
+            "what is this", "what's this", "what is that", "what's that",
+            "who is this", "who is that", "who's that", "what am i holding",
+            "what brand", "what size is",
+            // Counting (the Dec 6 finger tests missed every one of these).
+            "how many fingers", "how many am i holding", "how many do you see",
+            "how many can you see",
+            // Reading text in view.
+            "read this", "read that", "what does it say", "what does this say",
+            "what's it say", "what is written", "what's written",
+            "read the label", "read the tag", "what's on the label", "what's on the tag",
+            // Appearance / color.
+            "what color", "what colour", "what does it look like",
+            "what does this look like", "how does it look"
+        ]
+        return phrases.contains { lowerCommand.contains($0) }
     }
 
     /// Turn a spoken photo command into a clean vision question for a model that already has
@@ -2081,10 +2119,14 @@ final class VoiceAgentViewModel: ObservableObject {
         if !glassesManager.isStreaming { await glassesManager.startStreaming() }
         var frame: UIImage?
         for _ in 0..<40 {   // up to ~4s for a fresh frame
-            if let f = glassesManager.lastFrame { frame = f; break }
+            // v3.4 gate: only a frame received within the last 3s counts. The old code
+            // accepted lastFrame at ANY age (and fell back to it after the loop), so face
+            // identify/remember could run on a view from minutes ago and name the wrong
+            // person with total confidence. Callers already handle nil with a spoken failure.
+            if let f = glassesManager.lastFrame,
+               Date().timeIntervalSince(glassesManager.lastFrameTime) < 3 { frame = f; break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        if frame == nil { frame = glassesManager.lastFrame }
         if glassesManager.isStreaming && !isLiveVideoMode {
             await glassesManager.stopStreaming()
         }
@@ -2106,7 +2148,12 @@ final class VoiceAgentViewModel: ObservableObject {
     }
 
     private func captureAndSendPhoto(withPrompt prompt: String) async {
-        // Try to get an image from various sources
+        // v3.4 HARD GATE: the question may reach the model ONLY together with a frame
+        // that was received at or after the moment it was asked (askedAt, below) and is
+        // still ≤3s old when sent. If no frame qualifies, the app answers itself and the
+        // question is never forwarded — a vision question with no verified image is how
+        // the model ends up inventing what the wearer is looking at.
+        let askedAt = Date()
         var imageData: Data?
         var startedStreamingForPhoto = false
 
@@ -2124,8 +2171,14 @@ final class VoiceAgentViewModel: ObservableObject {
         // Capture straight from the live video stream. The glasses' one-shot photo API
         // (session.capturePhoto) doesn't reliably deliver on this model/SDK — it times out
         // after 5s — whereas a live frame is available immediately. freshLiveFrame() ensures
-        // the stream is running, waits for a fresh frame, and restarts a stalled stream.
-        imageData = await freshLiveFrame()
+        // the stream is running, waits for a verified-fresh frame, and restarts a stalled stream.
+        if let grab = await freshLiveFrame(notBefore: askedAt) {
+            if Date().timeIntervalSince(grab.capturedAt) <= 3 {
+                imageData = grab.data
+            } else {
+                NSLog("[OV] frame went stale before send — refusing to send it")
+            }
+        }
 
         NSLog("[OV] captureAndSendPhoto result: %@ (streaming=%@, registered=%@)",
               imageData == nil ? "NO IMAGE" : "\(imageData!.count) bytes",
@@ -2149,11 +2202,16 @@ final class VoiceAgentViewModel: ObservableObject {
                 NSLog("[OV] Sending message with photo (%d bytes), prompt: \"%@\"", imageData.count, visionPrompt)
                 try await sendPromptToActiveBackend(visionPrompt, imageData: imageData)
             } else {
-                NSLog("[OV] No image available — capture returned nil; NOT sending to model")
+                NSLog("[OV] No verified fresh frame — NOT sending to model; the app answers itself")
                 // Don't send a degraded text-only prompt to the model — that's what makes it
-                // reply "please provide an image". Tell the user directly and stop.
-                errorMessage = "Couldn't capture a photo (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
-                speakResponse("I couldn't get a photo from the glasses. Please try again.")
+                // reply "please provide an image", or worse, invent one (Dec 6: a "vintage
+                // 1993 Green Day Dookie t-shirt" described in detail while the wearer looked
+                // at a red Christmas tee). Tell the user directly and stop. The banner keeps
+                // the v3.2 diagnostic state and adds the glasses manager's own error, if any.
+                var banner = "Couldn't capture a photo (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
+                if let detail = glassesManager.errorMessage { banner += " \(detail)" }
+                errorMessage = banner
+                speakResponse("I can't see right now — the glasses camera isn't giving me a clear picture. Try again.")
             }
         } catch {
             print("[VoiceAgent] Failed to send: \(error)")
@@ -2188,36 +2246,62 @@ final class VoiceAgentViewModel: ObservableObject {
         return nil
     }
 
-    /// Force a fresh live video frame, restarting the stream if it has stalled.
+    /// Force a VERIFIED fresh live video frame, restarting the stream if it has stalled.
     /// More reliable than the one-shot photo capture for repeated requests in a session.
-    private func freshLiveFrame() async -> Data? {
+    ///
+    /// v3.4 gate: a frame qualifies only if BOTH hold —
+    ///  • it was received at or after `notBefore` (GlassesManager.lastFrameTime is the
+    ///    frame's receipt time; the SDK's own capture timestamp is discarded by
+    ///    makeUIImage, so receipt time is the strongest freshness the app can prove), and
+    ///  • a second, NEWER frame arrives after it, proving the stream is actually flowing.
+    /// The old version accepted the first frame to land after clearing lastFrame — which
+    /// can be a buffered or camera warm-up frame the SDK hands over at stream start,
+    /// i.e. a picture of the wrong moment, or of nothing readable at all.
+    /// Wait budget: up to ~2.5s, one stream restart, up to ~2.5s more (≈5s of waiting,
+    /// plus stream-start time). When the stream is already live — the normal bins case —
+    /// this returns in well under a second.
+    private func freshLiveFrame(notBefore: Date) async -> (data: Data, capturedAt: Date)? {
         guard glassesManager.isRegistered else { return nil }
         if !glassesManager.isStreaming {
             await glassesManager.startStreaming()
         }
-        // Wait for a NEW frame (clear first so we don't reuse a stale one).
-        glassesManager.lastFrame = nil
-        for _ in 0..<25 { // up to ~2.5s
-            if let f = glassesManager.lastFrame {
-                NSLog("[OV] fresh live frame acquired")
-                return f.jpegData(compressionQuality: 0.8)
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        if let hit = await awaitFlowingFrame(notBefore: notBefore, timeout: 2.5) {
+            NSLog("[OV] fresh live frame acquired")
+            return hit
         }
         // Stream appears stalled — restart it once and retry.
         NSLog("[OV] live frame stalled — restarting stream")
         await glassesManager.stopStreaming()
         try? await Task.sleep(nanoseconds: 400_000_000)
         await glassesManager.startStreaming()
-        glassesManager.lastFrame = nil
-        for _ in 0..<30 { // up to ~3s
-            if let f = glassesManager.lastFrame {
-                NSLog("[OV] fresh live frame acquired after restart")
-                return f.jpegData(compressionQuality: 0.8)
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        if let hit = await awaitFlowingFrame(notBefore: notBefore, timeout: 2.5) {
+            NSLog("[OV] fresh live frame acquired after restart")
+            return hit
         }
-        NSLog("[OV] freshLiveFrame: STILL no frame after restart")
+        NSLog("[OV] freshLiveFrame: no flowing fresh frame after restart")
+        return nil
+    }
+
+    /// Clear lastFrame, then wait for a frame received at/after `notBefore` that is
+    /// followed by a NEWER frame (proof the stream is flowing, not a one-off buffer).
+    /// Returns the newer frame as JPEG data plus its receipt time.
+    private func awaitFlowingFrame(notBefore: Date, timeout: TimeInterval) async -> (data: Data, capturedAt: Date)? {
+        glassesManager.lastFrame = nil
+        let deadline = Date().addingTimeInterval(timeout)
+        var firstSeenAt: Date?
+        while Date() < deadline {
+            if let f = glassesManager.lastFrame {
+                let t = glassesManager.lastFrameTime
+                if t >= notBefore {
+                    if let first = firstSeenAt, t > first {
+                        guard let data = f.jpegData(compressionQuality: 0.8) else { return nil }
+                        return (data, t)
+                    }
+                    if firstSeenAt == nil { firstSeenAt = t }
+                }
+            }
+            try? await Task.sleep(nanoseconds: 80_000_000)
+        }
         return nil
     }
 
@@ -2465,8 +2549,10 @@ final class VoiceAgentViewModel: ObservableObject {
                 }
             }
         } else if let lastFrame = glassesManager.lastFrame,
+                  // v3.4 gate: never send a stale frame as the current view.
+                  Date().timeIntervalSince(glassesManager.lastFrameTime) <= 3,
                   let jpegData = lastFrame.jpegData(compressionQuality: 0.8) {
-            // Use last frame if available
+            // Use last frame if available (and fresh — see gate above)
             do {
                 try await OpenClawService.shared.sendMessage("Here's what I can see.", imageData: jpegData)
                 completion("Captured current view and sent for analysis.")
@@ -2486,6 +2572,8 @@ final class VoiceAgentViewModel: ObservableObject {
 
         // Capture photo and send to OpenClaw for analysis
         if let lastFrame = glassesManager.lastFrame,
+           // v3.4 gate: never analyse a stale frame as the current view.
+           Date().timeIntervalSince(glassesManager.lastFrameTime) <= 3,
            let jpegData = lastFrame.jpegData(compressionQuality: 0.8) {
             do {
                 try await OpenClawService.shared.sendMessage(prompt, imageData: jpegData)
