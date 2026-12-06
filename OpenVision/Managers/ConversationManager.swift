@@ -87,8 +87,19 @@ final class ConversationManager: ObservableObject {
         saveConversations()
     }
 
+    // Step 0 (sight fix): duplicate user-record suppression — the same text
+    // recorded again within 3 s is the doubled-command artifact, not a new message.
+    private var lastUserRecordText = ""
+    private var lastUserRecordAt = Date.distantPast
+
     /// Add user message
     func addUserMessage(_ text: String, photoData: Data? = nil) {
+        if text == lastUserRecordText, Date().timeIntervalSince(lastUserRecordAt) < 3 {
+            NSLog("[DEBUG-dup] ConversationManager dropped duplicate user record: \"%@\"", text)
+            return
+        }
+        lastUserRecordText = text
+        lastUserRecordAt = Date()
         let message = Message.user(text, photoData: photoData)
         addMessage(message)
     }
