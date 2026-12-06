@@ -2201,7 +2201,7 @@ final class VoiceAgentViewModel: ObservableObject {
         // question or a still frame, so it cannot answer sight from stale context
         // or attach a late reply to a later turn.
         await GeminiLiveService.shared.interrupt()
-        guard let rec = await SightGate.shared.answer(question: visionPromptFromCommand(prompt), source: "voice-command") else {
+        guard let rec = await SightGate.shared.answer(question: visionPromptFromCommand(prompt), source: "voice-command", rawCommand: prompt) else {
             // Gate dropped a doubled/busy sight turn: stay silent, never double-answer.
             NSLog("[OV] captureAndSendPhoto: sight gate busy - dropping this sight turn")
             return
