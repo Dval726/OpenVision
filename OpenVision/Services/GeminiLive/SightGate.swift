@@ -31,7 +31,7 @@ enum GatedVision {
     Answer ONLY from what is literally visible in this photo. Never guess, never infer, never fill gaps.
     - If the photo does not clearly show what is needed (too dark, blurry, cut off, object absent, text unreadable), set "visible" to false and say what you can't tell.
     - Brand, model, size, era, price: only if readable as text or clearly identifiable in the photo; otherwise say it is not visible.
-    - Counting (fingers, items): count only what is clearly visible; if any part is hidden or uncertain, say so instead of giving a number.
+    - Counting (fingers, items): count only items that are fully and clearly visible, and list each counted item in the evidence field one by one. If items overlap, are partly hidden, or the count is uncertain, say you cannot tell, or give the visible count with that caveat, instead of a single confident number.
     - "evidence" must name the concrete visible features that support your answer (for example: "two extended fingers, index and middle, right hand, center of frame"). If you cannot name any, "visible" must be false.
     - "answer" is at most two short spoken sentences. When "visible" is false it must begin with "I can't tell".
     Respond as JSON only.
