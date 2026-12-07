@@ -9,6 +9,7 @@
 
 import SwiftUI
 import Speech
+import AVFoundation
 
 @MainActor
 final class VoiceAgentViewModel: ObservableObject {
@@ -908,6 +909,7 @@ final class VoiceAgentViewModel: ObservableObject {
             if !self.geminiReplyAudioPlayed {
                 let reply = self.aiTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !reply.isEmpty {
+                    self.speechDiagnostics(tag: "live-fallback", path: "ttsService.speak-direct")
                     self.ttsService.speak(self.liveOutputBlocked ? SightFilter.canned : reply)
                 }
             }
@@ -2239,24 +2241,29 @@ final class VoiceAgentViewModel: ObservableObject {
             // of going silent - but never start a second capture.
             NSLog("[OV] captureAndSendPhoto: sight gate busy - dropping this sight turn")
             aiTranscript = "One moment, still looking."
-            speakResponse("One moment, still looking.")
+            speakGateLine("One moment, still looking.")
             return
         }
-        // sightfix4: verdict-specific banners - a missing picture and a failed
-        // answer request are different failures and now say so.
+        // sightfix4b: banners stay short and calm - the raw error text lives
+        // ONLY in the Sight log (rec.error), never on screen. A 429 or 503
+        // gets its own banner and its own spoken line. No automatic retry:
+        // re-asking with the same frame would use a stale picture, so a retry
+        // only ever happens when he asks again and the gate takes a fresh one.
+        let errText = rec.error ?? ""
+        let serviceBusy = errText.contains("httpBody(429") || errText.contains("httpBody(503")
+            || errText.contains("http(429") || errText.contains("http(503")
         if rec.verdict == .noFrame {
-            var banner = "The glasses camera gave no picture (streaming: \(glassesManager.isStreaming ? "on" : "off"), registered: \(glassesManager.isRegistered ? "yes" : "no")). Try again."
-            if let detail = glassesManager.errorMessage { banner += " \(detail)" }
-            errorMessage = banner
+            errorMessage = "The glasses camera gave no picture. Try again."
         } else if rec.verdict == .requestFailed {
-            var banner = "The look was taken, but the answer request failed."
-            if let detail = rec.error { banner += " \(detail)" }
-            errorMessage = banner
+            errorMessage = serviceBusy ? "Vision is busy, ask me again." : "That look didn't go through. Try again."
         }
         // sightfix4 price flow: the vision model identified the item from the
         // verified frame; the price comes only from sold comps searched with
         // that verified identification, in this same turn.
         var finalText = rec.answer
+        if serviceBusy, rec.verdict == .requestFailed {
+            finalText = "Google's vision service is busy right now, ask me again in a moment."
+        }
         if isPrice, rec.verdict == .answered {
             let comps = (try? await SoldCompsTool().execute(args: ["query": rec.answer])) ?? ""
             if comps.contains("median") {
@@ -2269,7 +2276,7 @@ final class VoiceAgentViewModel: ObservableObject {
         // onAgentMessage (aiTranscript) so the gate's words show on the
         // Voice screen next to his question.
         aiTranscript = finalText
-        speakResponse(finalText, verifiedSight: true)
+        speakGateLine(finalText)
     }
 
     /// Capture photo from glasses and return the data
@@ -2421,6 +2428,7 @@ final class VoiceAgentViewModel: ObservableObject {
             // the first sentence may only complete a boundary seconds later. markTTSRequested
             // fires in speakStreamedChunk at the actual hand-off; markFirstAudio fires inside
             // the engines when sound actually starts.
+            speechDiagnostics(tag: "reply", path: "beginStreaming")
             streamingNeuralTTS = neuralTTS
             if let neuralTTS = streamingNeuralTTS {
                 neuralTTS.beginStreaming()
@@ -2474,6 +2482,36 @@ final class VoiceAgentViewModel: ObservableObject {
     }
 
     /// Speak AI response via TTS
+    /// sightfix4b: speech-path diagnostics. Logs which engine and voice a line
+    /// actually used, the rate, the streaming path or plain speak, the audio
+    /// session category/mode/route at that moment, and whether the Live
+    /// playback engine was running - so two spoken lines can be compared
+    /// field by field instead of guessed about.
+    private func speechDiagnostics(tag: String, path: String) {
+        let session = AVAudioSession.sharedInstance()
+        let outs = session.currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+        let ins = session.currentRoute.inputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+        let engine = neuralTTS.map { String(describing: type(of: $0)) } ?? "apple"
+        NSLog("[SPEECH] tag=%@ path=%@ engine=%@ voice=%@ rate=%.2f streaming=%@ category=%@ mode=%@ out=[%@] in=[%@] liveState=%@ livePlaying=%@",
+              tag, path, engine, TTSService.userVoice?.identifier ?? "default",
+              AVSpeechUtteranceDefaultSpeechRate, ttsStreaming ? "yes" : "no",
+              session.category.rawValue, session.mode.rawValue, outs, ins,
+              String(describing: GeminiLiveService.shared.connectionState),
+              audioPlayback.isPlaying ? "yes" : "no")
+    }
+
+    /// sightfix4b: gate speech uses the exact call the working canned-line
+    /// fallback uses - TTSService.speak directly, never the neural branch -
+    /// so gate answers and refusals take the identical speech path as the
+    /// app line that already sounds right.
+    private func speakGateLine(_ text: String) {
+        guard !text.isEmpty else { return }
+        recordAssistantReply(text)
+        MetricsCollector.shared.markTTSRequested()
+        speechDiagnostics(tag: "gate", path: "ttsService.speak-direct")
+        ttsService.speak(text)
+    }
+
     private func speakResponse(_ text: String, verifiedSight: Bool = false) {
         guard !text.isEmpty else { return }
         // sightfix4: output-side sight filter - a non-gate model reply that
@@ -2492,6 +2530,7 @@ final class VoiceAgentViewModel: ObservableObject {
         // mark comes from the engine itself when sound actually starts; marking it here excluded
         // synthesis time, making TTS TTFB structurally zero and perceived latency optimistic.
         MetricsCollector.shared.markTTSRequested()
+        speechDiagnostics(tag: "reply", path: neuralTTS != nil ? "speakResponse-neural" : "speakResponse-speak")
         // A neural voice (Kokoro on-device; Grok, OpenAI cloud) when selected + ready; otherwise Apple's.
         if let neuralTTS {
             Task { await neuralTTS.speak(text) }
